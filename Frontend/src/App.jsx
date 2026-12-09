@@ -22,7 +22,6 @@ import { logger } from "./utils/logger";
 import { BusinessLogo } from "./components/BusinessLogo";
 import { SocketDataContext } from "./contexts/SocketContext";
 import { useEffect, useContext, useState } from "react";
-import { ChevronLeft, Trash2 } from "lucide-react";
 
 function App() {
   const [isWideScreen, setIsWideScreen] = useState(
@@ -66,22 +65,6 @@ function App() {
         className="relative w-full h-full bg-white overflow-hidden shrink-0"
         style={isWideScreen ? { width: `${paneWidth}px` } : undefined}
       >
-        {/* Force Reset Button to clear data */}
-        <div className="absolute top-36 -right-11 opacity-20 hover:opacity-100 z-50 flex items-center p-1 PL-0 gap-1 bg-zinc-50 border-2 border-r-0 border-gray-300 hover:-translate-x-11 rounded-l-md transition-all duration-300">
-          <ChevronLeft />
-          <button className="flex justify-center items-center w-10 h-10 rounded-lg border-2 border-red-300 bg-red-200 text-red-500" onClick={() => {
-            alert("This will clear all your data and log you out to fix the app in case it got corrupted. Please confirm to proceed.");
-            const confirmation = confirm("Are you sure you want to reset the app?")
-
-            if (confirmation === true) {
-              localStorage.clear();
-              window.location.reload();
-            }
-          }}>
-            <Trash2 strokeWidth={1.8} width={18} />
-          </button>
-        </div>
-
         <BrowserRouter>
           <LoggingWrapper />
           <Routes>
