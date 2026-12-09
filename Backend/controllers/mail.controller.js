@@ -43,7 +43,10 @@ module.exports.sendVerificationEmail = asyncHandler(async (req, res) => {
   }
 
   try {
-    const verification_link = `${process.env.CLIENT_URL}/${req.userType}/verify-email?token=${token}`;
+    const clientUrl =
+      process.env.CLIENT_URL ||
+      `${req.headers["x-forwarded-proto"] || req.protocol}://${req.get("host")}`;
+    const verification_link = `${clientUrl}/${req.userType}/verify-email?token=${token}`;
 
     let mailHtml = fillTemplate({
       title: "Email Verification Required",
@@ -71,7 +74,7 @@ module.exports.sendVerificationEmail = asyncHandler(async (req, res) => {
     console.error("Error sending verification email:", error);
     return res
       .status(500)
-      .json({ message: "Failed to send verification email" });
+      .json({ message: error?.message || "Failed to send verification email" });
   }
 });
 
@@ -98,7 +101,10 @@ module.exports.forgotPassword = asyncHandler(async (req, res) => {
     { expiresIn: "15m" }
   );
 
-  const resetLink = `${process.env.CLIENT_URL}/${userType}/reset-password?token=${token}`;
+  const clientUrl =
+    process.env.CLIENT_URL ||
+    `${req.headers["x-forwarded-proto"] || req.protocol}://${req.get("host")}`;
+  const resetLink = `${clientUrl}/${userType}/reset-password?token=${token}`;
 
   let mailHtml = fillTemplate({
     title: "Reset Password",
