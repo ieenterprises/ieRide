@@ -29,9 +29,20 @@ CREATE TABLE IF NOT EXISTS captains (
   vehicle JSONB NOT NULL DEFAULT '{}'::jsonb,
   location JSONB NOT NULL DEFAULT '{"type":"Point","coordinates":[0,0]}'::jsonb,
   email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  wallet_balance NUMERIC NOT NULL DEFAULT 0,
+  wallet_currency TEXT NOT NULL DEFAULT 'NGN',
+  debt_limit NUMERIC,
+  rating_avg NUMERIC NOT NULL DEFAULT 5,
+  rating_count INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE captains ADD COLUMN IF NOT EXISTS wallet_balance NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE captains ADD COLUMN IF NOT EXISTS wallet_currency TEXT NOT NULL DEFAULT 'NGN';
+ALTER TABLE captains ADD COLUMN IF NOT EXISTS debt_limit NUMERIC;
+ALTER TABLE captains ADD COLUMN IF NOT EXISTS rating_avg NUMERIC NOT NULL DEFAULT 5;
+ALTER TABLE captains ADD COLUMN IF NOT EXISTS rating_count INTEGER NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_captains_email ON captains (email);
 CREATE INDEX IF NOT EXISTS idx_captains_status ON captains (status);
@@ -43,6 +54,15 @@ CREATE TABLE IF NOT EXISTS rides (
   pickup TEXT NOT NULL,
   destination TEXT NOT NULL,
   fare NUMERIC NOT NULL,
+  recommended_fare NUMERIC,
+  payment_method TEXT NOT NULL DEFAULT 'Cash',
+  pickup_lat NUMERIC,
+  pickup_lng NUMERIC,
+  booking_for TEXT NOT NULL DEFAULT 'self',
+  passenger_name TEXT DEFAULT '',
+  passenger_phone TEXT DEFAULT '',
+  currency JSONB NOT NULL DEFAULT '{}'::jsonb,
+  bids JSONB NOT NULL DEFAULT '[]'::jsonb,
   vehicle TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending',
   duration NUMERIC,
@@ -52,13 +72,55 @@ CREATE TABLE IF NOT EXISTS rides (
   signature TEXT,
   otp TEXT NOT NULL,
   messages JSONB NOT NULL DEFAULT '[]'::jsonb,
+  base_fare NUMERIC,
+  booking_fee NUMERIC,
+  platform_fee NUMERIC,
+  driver_net NUMERIC,
+  payment_status TEXT DEFAULT 'pending',
+  rating NUMERIC,
+  review TEXT DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS recommended_fare NUMERIC;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'Cash';
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS pickup_lat NUMERIC;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS pickup_lng NUMERIC;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS booking_for TEXT NOT NULL DEFAULT 'self';
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS passenger_name TEXT DEFAULT '';
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS passenger_phone TEXT DEFAULT '';
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS currency JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS bids JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS base_fare NUMERIC;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS booking_fee NUMERIC;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS platform_fee NUMERIC;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS driver_net NUMERIC;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS payment_status TEXT DEFAULT 'pending';
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS rating NUMERIC;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS review TEXT DEFAULT '';
+
 CREATE INDEX IF NOT EXISTS idx_rides_user_id ON rides (user_id);
 CREATE INDEX IF NOT EXISTS idx_rides_captain_id ON rides (captain_id);
 CREATE INDEX IF NOT EXISTS idx_rides_status ON rides (status);
+
+CREATE TABLE IF NOT EXISTS wallet_transactions (
+  id TEXT PRIMARY KEY,
+  captain_id TEXT NOT NULL,
+  ride_id TEXT,
+  type TEXT NOT NULL,
+  amount NUMERIC NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'NGN',
+  balance_after NUMERIC NOT NULL,
+  description TEXT DEFAULT '',
+  gateway_ref TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'completed',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_tx_captain_id ON wallet_transactions (captain_id);
+CREATE INDEX IF NOT EXISTS idx_wallet_tx_ride_id ON wallet_transactions (ride_id);
 
 CREATE TABLE IF NOT EXISTS blacklisted_tokens (
   id TEXT PRIMARY KEY,

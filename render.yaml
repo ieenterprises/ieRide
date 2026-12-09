@@ -16,7 +16,7 @@ services:
       - key: ENVIRONMENT
         value: production
       - key: DATA_BACKEND
-        value: local
+        value: postgres
       - key: DATA_DIR
         value: /app/data
       - key: UPLOAD_DIR

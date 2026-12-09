@@ -95,6 +95,11 @@ function matchesQuery(record, query = {}) {
   return true;
 }
 
+function pgTableName(collection) {
+  if (collection === "walletTransactions") return "wallet_transactions";
+  return collection;
+}
+
 function rowToDoc(collection, row) {
   if (!row) return null;
   switch (collection) {
@@ -124,6 +129,11 @@ function rowToDoc(collection, row) {
         vehicle: row.vehicle || {},
         location: row.location || { type: "Point", coordinates: [0, 0] },
         emailVerified: Boolean(row.email_verified),
+        walletBalance: row.wallet_balance != null ? Number(row.wallet_balance) : 0,
+        walletCurrency: row.wallet_currency || "NGN",
+        debtLimit: row.debt_limit != null ? Number(row.debt_limit) : undefined,
+        ratingAvg: row.rating_avg != null ? Number(row.rating_avg) : 5,
+        ratingCount: row.rating_count != null ? Number(row.rating_count) : 0,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       };
@@ -135,6 +145,15 @@ function rowToDoc(collection, row) {
         pickup: row.pickup,
         destination: row.destination,
         fare: Number(row.fare),
+        recommendedFare: row.recommended_fare != null ? Number(row.recommended_fare) : undefined,
+        paymentMethod: row.payment_method || "Cash",
+        pickupLat: row.pickup_lat != null ? Number(row.pickup_lat) : null,
+        pickupLng: row.pickup_lng != null ? Number(row.pickup_lng) : null,
+        bookingFor: row.booking_for || "self",
+        passengerName: row.passenger_name || "",
+        passengerPhone: row.passenger_phone || "",
+        currency: row.currency || {},
+        bids: Array.isArray(row.bids) ? row.bids : [],
         vehicle: row.vehicle,
         status: row.status,
         duration: row.duration != null ? Number(row.duration) : undefined,
@@ -144,6 +163,28 @@ function rowToDoc(collection, row) {
         signature: row.signature,
         otp: row.otp,
         messages: Array.isArray(row.messages) ? row.messages : [],
+        baseFare: row.base_fare != null ? Number(row.base_fare) : undefined,
+        bookingFee: row.booking_fee != null ? Number(row.booking_fee) : undefined,
+        platformFee: row.platform_fee != null ? Number(row.platform_fee) : undefined,
+        driverNet: row.driver_net != null ? Number(row.driver_net) : undefined,
+        paymentStatus: row.payment_status || "pending",
+        rating: row.rating != null ? Number(row.rating) : undefined,
+        review: row.review || "",
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      };
+    case "walletTransactions":
+      return {
+        _id: row.id,
+        captain: row.captain_id,
+        ride: row.ride_id || undefined,
+        type: row.type,
+        amount: Number(row.amount),
+        currency: row.currency || "NGN",
+        balanceAfter: Number(row.balance_after),
+        description: row.description || "",
+        gatewayRef: row.gateway_ref || "",
+        status: row.status || "completed",
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       };
@@ -157,7 +198,7 @@ function rowToDoc(collection, row) {
 async function pgGetAll(collection) {
   await ensurePgSchema();
   const pool = getPgPool();
-  const { rows } = await pool.query(`SELECT * FROM ${collection}`);
+  const { rows } = await pool.query(`SELECT * FROM ${pgTableName(collection)}`);
   return rows.map((r) => rowToDoc(collection, r));
 }
 
@@ -188,8 +229,8 @@ async function pgInsert(collection, doc) {
     );
   } else if (collection === "captains") {
     await pool.query(
-      `INSERT INTO captains (id, firstname, lastname, email, password, phone, socket_id, rides, status, vehicle, location, email_verified, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      `INSERT INTO captains (id, firstname, lastname, email, password, phone, socket_id, rides, status, vehicle, location, email_verified, wallet_balance, wallet_currency, debt_limit, rating_avg, rating_count, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
       [
         id,
         full.fullname?.firstname || "",
@@ -203,14 +244,19 @@ async function pgInsert(collection, doc) {
         JSON.stringify(full.vehicle || {}),
         JSON.stringify(full.location || { type: "Point", coordinates: [0, 0] }),
         Boolean(full.emailVerified),
+        Number(full.walletBalance ?? 0),
+        full.walletCurrency || "NGN",
+        full.debtLimit != null ? Number(full.debtLimit) : null,
+        Number(full.ratingAvg ?? 5),
+        Number(full.ratingCount ?? 0),
         full.createdAt,
         full.updatedAt,
       ]
     );
   } else if (collection === "rides") {
     await pool.query(
-      `INSERT INTO rides (id, user_id, captain_id, pickup, destination, fare, vehicle, status, duration, distance, payment_id, order_id, signature, otp, messages, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+      `INSERT INTO rides (id, user_id, captain_id, pickup, destination, fare, recommended_fare, payment_method, pickup_lat, pickup_lng, booking_for, passenger_name, passenger_phone, currency, bids, vehicle, status, duration, distance, payment_id, order_id, signature, otp, messages, base_fare, booking_fee, platform_fee, driver_net, payment_status, rating, review, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)`,
       [
         id,
         String(full.user),
@@ -218,6 +264,15 @@ async function pgInsert(collection, doc) {
         full.pickup,
         full.destination,
         full.fare,
+        full.recommendedFare ?? null,
+        full.paymentMethod || "Cash",
+        full.pickupLat ?? null,
+        full.pickupLng ?? null,
+        full.bookingFor || "self",
+        full.passengerName || "",
+        full.passengerPhone || "",
+        JSON.stringify(full.currency || {}),
+        JSON.stringify(full.bids || []),
         full.vehicle,
         full.status || "pending",
         full.duration ?? null,
@@ -227,6 +282,32 @@ async function pgInsert(collection, doc) {
         full.signature || null,
         full.otp,
         JSON.stringify(full.messages || []),
+        full.baseFare ?? null,
+        full.bookingFee ?? null,
+        full.platformFee ?? null,
+        full.driverNet ?? null,
+        full.paymentStatus || "pending",
+        full.rating ?? null,
+        full.review || "",
+        full.createdAt,
+        full.updatedAt,
+      ]
+    );
+  } else if (collection === "walletTransactions") {
+    await pool.query(
+      `INSERT INTO wallet_transactions (id, captain_id, ride_id, type, amount, currency, balance_after, description, gateway_ref, status, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      [
+        id,
+        String(full.captain),
+        full.ride ? String(full.ride) : null,
+        full.type,
+        Number(full.amount),
+        full.currency || "NGN",
+        Number(full.balanceAfter),
+        full.description || "",
+        full.gatewayRef || "",
+        full.status || "completed",
         full.createdAt,
         full.updatedAt,
       ]
@@ -267,7 +348,7 @@ async function pgUpdateById(collection, id, updated) {
     );
   } else if (collection === "captains") {
     await pool.query(
-      `UPDATE captains SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, rides=$8, status=$9, vehicle=$10, location=$11, email_verified=$12, updated_at=$13 WHERE id=$1`,
+      `UPDATE captains SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, rides=$8, status=$9, vehicle=$10, location=$11, email_verified=$12, wallet_balance=$13, wallet_currency=$14, debt_limit=$15, rating_avg=$16, rating_count=$17, updated_at=$18 WHERE id=$1`,
       [
         id,
         updated.fullname?.firstname || "",
@@ -281,12 +362,17 @@ async function pgUpdateById(collection, id, updated) {
         JSON.stringify(updated.vehicle || {}),
         JSON.stringify(updated.location || { type: "Point", coordinates: [0, 0] }),
         Boolean(updated.emailVerified),
+        Number(updated.walletBalance ?? 0),
+        updated.walletCurrency || "NGN",
+        updated.debtLimit != null ? Number(updated.debtLimit) : null,
+        Number(updated.ratingAvg ?? 5),
+        Number(updated.ratingCount ?? 0),
         now,
       ]
     );
   } else if (collection === "rides") {
     await pool.query(
-      `UPDATE rides SET user_id=$2, captain_id=$3, pickup=$4, destination=$5, fare=$6, vehicle=$7, status=$8, duration=$9, distance=$10, payment_id=$11, order_id=$12, signature=$13, otp=$14, messages=$15, updated_at=$16 WHERE id=$1`,
+      `UPDATE rides SET user_id=$2, captain_id=$3, pickup=$4, destination=$5, fare=$6, recommended_fare=$7, payment_method=$8, pickup_lat=$9, pickup_lng=$10, booking_for=$11, passenger_name=$12, passenger_phone=$13, currency=$14, bids=$15, vehicle=$16, status=$17, duration=$18, distance=$19, payment_id=$20, order_id=$21, signature=$22, otp=$23, messages=$24, base_fare=$25, booking_fee=$26, platform_fee=$27, driver_net=$28, payment_status=$29, rating=$30, review=$31, updated_at=$32 WHERE id=$1`,
       [
         id,
         String(updated.user),
@@ -294,6 +380,15 @@ async function pgUpdateById(collection, id, updated) {
         updated.pickup,
         updated.destination,
         updated.fare,
+        updated.recommendedFare ?? null,
+        updated.paymentMethod || "Cash",
+        updated.pickupLat ?? null,
+        updated.pickupLng ?? null,
+        updated.bookingFor || "self",
+        updated.passengerName || "",
+        updated.passengerPhone || "",
+        JSON.stringify(updated.currency || {}),
+        JSON.stringify(updated.bids || []),
         updated.vehicle,
         updated.status,
         updated.duration ?? null,
@@ -303,6 +398,24 @@ async function pgUpdateById(collection, id, updated) {
         updated.signature || null,
         updated.otp,
         JSON.stringify(updated.messages || []),
+        updated.baseFare ?? null,
+        updated.bookingFee ?? null,
+        updated.platformFee ?? null,
+        updated.driverNet ?? null,
+        updated.paymentStatus || "pending",
+        updated.rating ?? null,
+        updated.review || "",
+        now,
+      ]
+    );
+  } else if (collection === "walletTransactions") {
+    await pool.query(
+      `UPDATE wallet_transactions SET status=$2, gateway_ref=$3, description=$4, updated_at=$5 WHERE id=$1`,
+      [
+        id,
+        updated.status || "completed",
+        updated.gatewayRef || "",
+        updated.description || "",
         now,
       ]
     );
