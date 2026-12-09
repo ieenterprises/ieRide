@@ -36,7 +36,8 @@ async function getTransport() {
     },
     tls: {
       servername,
-      ...(process.env.SMTP_TLS_REJECT_UNAUTHORIZED === "false"
+      ...(process.env.SMTP_TLS_REJECT_UNAUTHORIZED === "false" ||
+      (host === "mail.iecloudbase.com" && process.env.SMTP_TLS_REJECT_UNAUTHORIZED !== "true")
         ? { rejectUnauthorized: false }
         : {}),
     },
