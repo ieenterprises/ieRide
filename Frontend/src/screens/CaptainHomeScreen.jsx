@@ -1,0 +1,832 @@
+import { useContext, useEffect, useState } from "react";
+import map from "/map.png";
+import axios from "axios";
+import { useCaptain } from "../contexts/CaptainContext";
+import { Phone, User, Wallet } from "lucide-react";
+import { SocketDataContext } from "../contexts/SocketContext";
+import { NewRide, RideMap, Sidebar } from "../components";
+import DriverWalletModal from "../components/DriverWalletModal";
+import Console from "../utils/console";
+import { useAlert } from "../hooks/useAlert";
+import { Alert } from "../components";
+import { getEtaInfo } from "../utils/geo";
+
+const defaultRideData = {
+  user: {
+    fullname: {
+      firstname: "No",
+      lastname: "User",
+    },
+    _id: "",
+    email: "example@gmail.com",
+    rides: [],
+  },
+  pickup: "Place, City, State, Country",
+  destination: "Place, City, State, Country",
+  fare: 0,
+  vehicle: "car",
+  status: "pending",
+  duration: 0,
+  distance: 0,
+  _id: "123456789012345678901234",
+};
+
+function CaptainHomeScreen() {
+  const token = localStorage.getItem("captain_token");
+
+  const { captain, setCaptain } = useCaptain();
+  const { socket } = useContext(SocketDataContext);
+  const [loading, setLoading] = useState(false);
+  const { alert, showAlert, hideAlert } = useAlert();
+
+  const [riderLocation, setRiderLocation] = useState({
+    ltd: null,
+    lng: null,
+  });
+  const [userLiveLocation, setUserLiveLocation] = useState(null);
+  const [routeCoords, setRouteCoords] = useState([]);
+  const [rideStarted, setRideStarted] = useState(false);
+  const [currency, setCurrency] = useState({ code: "NGN", symbol: "₦" });
+  const [earnings, setEarnings] = useState({
+    total: 0,
+    today: 0,
+  });
+
+  const [rides, setRides] = useState({
+    accepted: 0,
+    cancelled: 0,
+    distanceTravelled: 0,
+  });
+  const [newRide, setNewRide] = useState(
+    JSON.parse(localStorage.getItem("captain_rideDetails")) || defaultRideData
+  );
+  const [pendingRides, setPendingRides] = useState([]);
+
+  const [otp, setOtp] = useState("");
+  const [messages, setMessages] = useState(
+    JSON.parse(localStorage.getItem("captain_messages")) || []
+  );
+  const [error, setError] = useState("");
+  const [wallet, setWallet] = useState({
+    walletBalance: 0,
+    walletCurrency: "NGN",
+    debtLimit: -5000,
+    isBlocked: false,
+    commissionRate: 0.2,
+    transactions: [],
+  });
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [walletLoading, setWalletLoading] = useState(false);
+
+  const fetchWallet = async () => {
+    if (!token) return;
+    try {
+      const res = await axios.get(`${import.meta.env.VITE_SERVER_URL}/captain/wallet`, {
+        headers: { token },
+      });
+      if (res.data) setWallet(res.data);
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  const handleWalletTopUp = async (amount, onSuccess) => {
+    try {
+      setWalletLoading(true);
+      const res = await axios.post(
+        `${import.meta.env.VITE_SERVER_URL}/captain/wallet/topup`,
+        { amount },
+        { headers: { token } }
+      );
+      if (res.data) setWallet(res.data);
+      if (onSuccess) onSuccess();
+      showAlert("Wallet Credited", `Added ${currency.symbol} ${amount} to your Driver Wallet.`, "success");
+    } catch (err) {
+      showAlert("Top Up Failed", err.response?.data?.message || "Could not top up wallet.", "failure");
+    } finally {
+      setWalletLoading(false);
+    }
+  };
+
+  // Panels
+  const [showCaptainDetailsPanel, setShowCaptainDetailsPanel] = useState(true);
+  const [showNewRidePanel, setShowNewRidePanel] = useState(
+    JSON.parse(localStorage.getItem("captain_showPanel")) || false
+  );
+  const [showBtn, setShowBtn] = useState(
+    JSON.parse(localStorage.getItem("captain_showBtn")) || "accept"
+  );
+
+  const acceptRide = async (targetRide) => {
+    const rideToAccept = targetRide || newRide;
+    try {
+      if (rideToAccept?._id && rideToAccept._id !== "123456789012345678901234") {
+        setLoading(true);
+        const response = await axios.post(
+          `${import.meta.env.VITE_SERVER_URL}/ride/confirm`,
+          { rideId: rideToAccept._id },
+          {
+            headers: {
+              token: token,
+            },
+          }
+        );
+        setLoading(false);
+        setNewRide(response.data || rideToAccept);
+        setPendingRides((prev) => prev.filter((r) => r._id !== rideToAccept._id));
+        setShowBtn("otp");
+        try {
+          const coordsParams =
+            rideToAccept.pickupLat != null && rideToAccept.pickupLng != null
+              ? `&pickupLat=${rideToAccept.pickupLat}&pickupLng=${rideToAccept.pickupLng}`
+              : "";
+          const routeRes = await axios.get(
+            `${import.meta.env.VITE_SERVER_URL}/map/get-route?pickup=${encodeURIComponent(
+              rideToAccept.pickup
+            )}&destination=${encodeURIComponent(rideToAccept.destination)}${coordsParams}`
+          );
+          if (routeRes.data?.coordinates) {
+            setRouteCoords(routeRes.data.coordinates);
+          }
+        } catch {
+          // Route optional
+        }
+        Console.log(response);
+      }
+    } catch (error) {
+      setLoading(false);
+      showAlert('Some error occured', error.response?.data?.message || 'Could not accept ride', 'failure');
+      Console.log(error.response);
+      setPendingRides((prev) => prev.filter((r) => r._id !== rideToAccept._id));
+    }
+  };
+
+  const verifyOTP = async () => {
+    try {
+      if (newRide._id != "" && otp.length == 6) {
+        setLoading(true);
+        const response = await axios.get(
+          `${import.meta.env.VITE_SERVER_URL}/ride/start-ride?rideId=${newRide._id}&otp=${otp}`,
+          {
+            headers: {
+              token: token,
+            },
+          }
+        );
+        setRideStarted(true);
+        setShowBtn("end-ride");
+        setLoading(false);
+        Console.log(response);
+      }
+    } catch (err) {
+      setLoading(false);
+      setError("Invalid OTP");
+      Console.log(err);
+    }
+  };
+
+  const endRide = async () => {
+    try {
+      if (newRide._id != "") {
+        setLoading(true);
+        await axios.post(
+          `${import.meta.env.VITE_SERVER_URL}/ride/end-ride`,
+          {
+            rideId: newRide._id,
+          },
+          {
+            headers: {
+              token: token,
+            },
+          }
+        );
+        setRideStarted(false);
+        setUserLiveLocation(null);
+        setRouteCoords([]);
+        setOtp("");
+        setShowBtn("accept");
+        setLoading(false);
+        setShowCaptainDetailsPanel(true);
+        setShowNewRidePanel(false);
+        setNewRide(defaultRideData);
+        localStorage.removeItem("captain_rideDetails");
+        localStorage.removeItem("captain_showPanel");
+        localStorage.removeItem("captain_showBtn");
+        try {
+          const profileRes = await axios.get(
+            `${import.meta.env.VITE_SERVER_URL}/captain/profile`,
+            { headers: { token } }
+          );
+          if (profileRes.data?.captain) {
+            setCaptain(profileRes.data.captain);
+          }
+          fetchWallet();
+        } catch {
+          // Non-fatal
+        }
+      }
+    } catch (err) {
+      setLoading(false);
+      Console.log(err);
+    }
+  };
+
+  const updateLocation = () => {
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        async (position) => {
+          setRiderLocation({
+            ltd: position.coords.latitude,
+            lng: position.coords.longitude,
+          });
+          socket.emit("update-location-captain", {
+            userId: captain._id,
+            location: {
+              ltd: position.coords.latitude,
+              lng: position.coords.longitude,
+            },
+          });
+          try {
+            const res = await axios.get(
+              `${import.meta.env.VITE_SERVER_URL}/map/get-currency?lat=${position.coords.latitude}&lng=${position.coords.longitude}`
+            );
+            if (res.data?.currency) {
+              setCurrency(res.data.currency);
+            }
+          } catch {
+            // Keep default currency
+          }
+        },
+        (error) => {
+          console.error("Error fetching position:", error);
+          switch (error.code) {
+            case error.PERMISSION_DENIED:
+              console.error("User denied the request for Geolocation.");
+              break;
+            case error.POSITION_UNAVAILABLE:
+              console.error("Location information is unavailable.");
+              break;
+            case error.TIMEOUT:
+              console.error("The request to get user location timed out.");
+              break;
+            default:
+              console.error("An unknown error occurred.");
+          }
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    }
+  };
+
+  const cancelRide = async () => {
+    if (rideStarted || showBtn === "end-ride") {
+      showAlert(
+        "Cannot Cancel Ride",
+        "You cannot cancel after the ride has started. Please end the ride at drop-off.",
+        "failure"
+      );
+      return;
+    }
+    if (!newRide?._id) {
+      clearRideData();
+      return;
+    }
+    try {
+      setLoading(true);
+      await axios.get(
+        `${import.meta.env.VITE_SERVER_URL}/ride/cancel?rideId=${newRide._id}`
+      );
+      updateLocation();
+      clearRideData();
+      showAlert("Ride Cancelled", "You cancelled this ride.", "info");
+    } catch (err) {
+      setLoading(false);
+      showAlert(
+        "Cannot Cancel Ride",
+        err.response?.data?.message || "Failed to cancel ride.",
+        "failure"
+      );
+    }
+  };
+
+  const clearRideData = () => {
+    setShowBtn("accept");
+    setLoading(false);
+    setOtp("");
+    setRideStarted(false);
+    setUserLiveLocation(null);
+    setRouteCoords([]);
+    setShowCaptainDetailsPanel(true);
+    setShowNewRidePanel(false);
+    setNewRide(defaultRideData);
+    localStorage.removeItem("captain_rideDetails");
+    localStorage.removeItem("captain_showPanel");
+    localStorage.removeItem("captain_showBtn");
+  }
+
+  useEffect(() => {
+    fetchWallet();
+    const joinCaptain = () => {
+      if (captain._id) {
+        socket.emit("join", {
+          userId: captain._id,
+          userType: "captain",
+        });
+        updateLocation();
+      }
+    };
+
+    joinCaptain();
+    socket.on("connect", joinCaptain);
+
+    const onNewRide = (data) => {
+      Console.log("New Ride available:", data);
+      const rideWithExpiry = { ...data, offerExpiresAt: Date.now() + 40000 };
+      setPendingRides((prev) => {
+        const exists = prev.some((r) => r._id === data._id);
+        return exists
+          ? prev.map((r) => (r._id === data._id ? rideWithExpiry : r))
+          : [rideWithExpiry, ...prev];
+      });
+      if (showBtn === "accept") {
+        setNewRide(rideWithExpiry);
+        setShowNewRidePanel(true);
+      }
+    };
+
+    const onRideCancelled = (data) => {
+      Console.log("Ride cancelled", data);
+      setPendingRides((prev) => prev.filter((r) => r._id !== data?._id));
+      if (newRide?._id === data?._id) {
+        updateLocation();
+        clearRideData();
+        showAlert("Ride Cancelled", "The rider cancelled this ride.", "info");
+      }
+    };
+
+    const onRideClosed = ({ rideId }) => {
+      setPendingRides((prev) => prev.filter((r) => r._id !== rideId));
+    };
+
+    const onRideBidUpdated = ({ rideId, fare, ride }) => {
+      const expiresAt = Date.now() + 40000;
+      setPendingRides((prev) => {
+        const exists = prev.some((r) => r._id === rideId);
+        if (!exists && ride) {
+          return [{ ...ride, fare, offerDelta: 0, offerExpiresAt: expiresAt }, ...prev];
+        }
+        return prev.map((r) => {
+          if (r._id !== rideId) return r;
+          const prevFare = Number(r.fare || 0);
+          const nextFare = Number(fare);
+          return {
+            ...r,
+            fare: nextFare,
+            offerDelta: nextFare - prevFare,
+            offerExpiresAt: expiresAt,
+          };
+        });
+      });
+      if (showBtn === "accept") {
+        setShowNewRidePanel(true);
+      }
+      setNewRide((prev) => {
+        if (prev?._id !== rideId) return prev;
+        const prevFare = Number(prev.fare || 0);
+        const nextFare = Number(fare);
+        return {
+          ...prev,
+          fare: nextFare,
+          offerDelta: nextFare - prevFare,
+          offerExpiresAt: expiresAt,
+        };
+      });
+    };
+
+    const onBidAccepted = async (acceptedRide) => {
+      setNewRide(acceptedRide);
+      setPendingRides((prev) => prev.filter((r) => r._id !== acceptedRide._id));
+      setShowBtn("otp");
+      setShowNewRidePanel(true);
+      try {
+        const coordsParams =
+          acceptedRide.pickupLat != null && acceptedRide.pickupLng != null
+            ? `&pickupLat=${acceptedRide.pickupLat}&pickupLng=${acceptedRide.pickupLng}`
+            : "";
+        const routeRes = await axios.get(
+          `${import.meta.env.VITE_SERVER_URL}/map/get-route?pickup=${encodeURIComponent(
+            acceptedRide.pickup
+          )}&destination=${encodeURIComponent(acceptedRide.destination)}${coordsParams}`
+        );
+        if (routeRes.data?.coordinates) {
+          setRouteCoords(routeRes.data.coordinates);
+        }
+      } catch {
+        // Route optional
+      }
+      showAlert("Offer Accepted!", "Enter the rider's OTP to start the ride.", "success");
+    };
+
+    const onUserLocationUpdated = ({ ltd, lng }) => {
+      if (ltd != null && lng != null) {
+        setUserLiveLocation([ltd, lng]);
+      }
+    };
+
+    socket.on("new-ride", onNewRide);
+    socket.on("ride-cancelled", onRideCancelled);
+    socket.on("ride-closed", onRideClosed);
+    socket.on("ride-bid-updated", onRideBidUpdated);
+    socket.on("bid-accepted", onBidAccepted);
+    socket.on("user-location-updated", onUserLocationUpdated);
+
+    return () => {
+      socket.off("connect", joinCaptain);
+      socket.off("new-ride", onNewRide);
+      socket.off("ride-cancelled", onRideCancelled);
+      socket.off("ride-closed", onRideClosed);
+      socket.off("ride-bid-updated", onRideBidUpdated);
+      socket.off("bid-accepted", onBidAccepted);
+      socket.off("user-location-updated", onUserLocationUpdated);
+    };
+  }, [captain, showBtn, newRide?._id]);
+
+  const sendCounterBid = async (rideId, fareAmount) => {
+    const targetId = rideId || newRide?._id;
+    if (!targetId || !Number(fareAmount)) return;
+    try {
+      setLoading(true);
+      await axios.post(
+        `${import.meta.env.VITE_SERVER_URL}/ride/driver-bid`,
+        { rideId: targetId, fare: Number(fareAmount) },
+        { headers: { token } }
+      );
+      setPendingRides((prev) =>
+        prev.map((r) =>
+          r._id === targetId
+            ? {
+                ...r,
+                myCounterFare: Number(fareAmount),
+                myCounterExpiresAt: Date.now() + 40000,
+              }
+            : r
+        )
+      );
+    } catch (err) {
+      showAlert("Error", err.response?.data?.message || "Could not send offer", "failure");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const ignorePendingRide = (rideId) => {
+    setPendingRides((prev) => {
+      const next = prev.filter((r) => r._id !== rideId);
+      if (next.length === 0) {
+        setShowNewRidePanel(false);
+        setShowCaptainDetailsPanel(true);
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    localStorage.setItem("captain_messages", JSON.stringify(messages));
+  }, [messages]);
+
+  useEffect(() => {
+    socket.emit("join-room", newRide._id);
+
+    socket.on("receiveMessage", async (msg) => {
+      // Console.log("Received message: ", msg);
+      setMessages((prev) => [...prev, { msg, by: "other" }]);
+    });
+
+    return () => {
+      socket.off("receiveMessage");
+    };
+  }, [newRide]);
+
+  useEffect(() => {
+    localStorage.setItem("captain_rideDetails", JSON.stringify(newRide));
+  }, [newRide]);
+
+  useEffect(() => {
+    localStorage.setItem("captain_showPanel", JSON.stringify(showNewRidePanel));
+    localStorage.setItem("captain_showBtn", JSON.stringify(showBtn));
+  }, [showNewRidePanel, showBtn]);
+
+  const calculateEarnings = () => {
+    let Totalearnings = 0;
+    let Todaysearning = 0;
+
+    let acceptedRides = 0;
+    let cancelledRides = 0;
+
+    let distanceTravelled = 0;
+
+    const today = new Date();
+    const todayWithoutTime = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate()
+    );
+
+    captain.rides.forEach((ride) => {
+      if (ride.status == "completed") {
+        acceptedRides++;
+        distanceTravelled += ride.distance;
+        Totalearnings += Number(ride.fare || 0);
+      }
+      if (ride.status == "cancelled") cancelledRides++;
+
+      const rideDate = new Date(ride.updatedAt);
+
+      const rideDateWithoutTime = new Date(
+        rideDate.getFullYear(),
+        rideDate.getMonth(),
+        rideDate.getDate()
+      );
+
+      if (
+        rideDateWithoutTime.getTime() === todayWithoutTime.getTime() &&
+        ride.status === "completed"
+      ) {
+        Todaysearning += Number(ride.fare || 0);
+      }
+    });
+
+    setEarnings({ total: Totalearnings, today: Todaysearning });
+    setRides({
+      accepted: acceptedRides,
+      cancelled: cancelledRides,
+      distanceTravelled: Math.round(distanceTravelled / 1000),
+    });
+  };
+
+  useEffect(() => {
+    calculateEarnings();
+  }, [captain]);
+
+  useEffect(() => {
+    if (!navigator.geolocation || !captain?._id) return;
+    const isActiveRide = showBtn === "otp" || showBtn === "end-ride";
+    if (!isActiveRide) return;
+
+    const watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        const { latitude, longitude } = position.coords;
+        setRiderLocation({ ltd: latitude, lng: longitude });
+        socket.emit("update-location-captain", {
+          userId: captain._id,
+          rideId: newRide?._id,
+          location: { ltd: latitude, lng: longitude },
+        });
+      },
+      (err) => console.error("GPS watch error:", err),
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+    );
+
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [captain?._id, showBtn, newRide?._id]);
+
+  useEffect(() => {
+    if (socket.id) Console.log("socket id:", socket.id);
+  }, [socket.id]);
+
+  useEffect(() => {
+    if (
+      (showBtn === "otp" || showBtn === "end-ride") &&
+      newRide?.pickup &&
+      newRide?.destination &&
+      routeCoords.length === 0
+    ) {
+      const coordsParams =
+        newRide.pickupLat != null && newRide.pickupLng != null
+          ? `&pickupLat=${newRide.pickupLat}&pickupLng=${newRide.pickupLng}`
+          : "";
+      axios
+        .get(
+          `${import.meta.env.VITE_SERVER_URL}/map/get-route?pickup=${encodeURIComponent(
+            newRide.pickup
+          )}&destination=${encodeURIComponent(newRide.destination)}${coordsParams}`
+        )
+        .then((res) => {
+          if (res.data?.coordinates) {
+            setRouteCoords(res.data.coordinates);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [showBtn, newRide?.pickup, newRide?.destination, routeCoords.length]);
+
+  const driverPoint =
+    riderLocation.ltd != null && riderLocation.lng != null
+      ? [riderLocation.ltd, riderLocation.lng]
+      : null;
+  const pickupTarget = userLiveLocation || (routeCoords.length > 0 ? routeCoords[0] : null);
+  const etaToPickup =
+    showBtn === "otp" && driverPoint && pickupTarget
+      ? getEtaInfo(driverPoint, pickupTarget)
+      : null;
+
+  return (
+    <div className="relative w-full h-dvh overflow-hidden">
+      <Alert
+        heading={alert.heading}
+        text={alert.text}
+        isVisible={alert.isVisible}
+        onClose={hideAlert}
+        type={alert.type}
+      />
+      <Sidebar />
+      <div className="absolute inset-0 w-full h-full">
+        <RideMap
+          center={driverPoint}
+          routeCoords={routeCoords}
+          driverLocation={driverPoint}
+          showDriverPin={Boolean(driverPoint)}
+          userLocation={userLiveLocation || (routeCoords.length > 0 ? routeCoords[0] : null)}
+          showUserPin={showBtn === "otp" || showBtn === "end-ride"}
+          userPinLabel="Rider"
+          etaLabel={
+            etaToPickup
+              ? etaToPickup.arrived
+                ? "Arrived"
+                : `${etaToPickup.minutes} min`
+              : ""
+          }
+          vehicleType={captain?.vehicle?.type || "car"}
+        />
+    </div>
+
+      {showCaptainDetailsPanel && (
+        <div className="absolute bottom-0 flex flex-col justify-start p-4 pb-14 gap-2 rounded-t-lg bg-white h-fit w-full shadow-lg z-10">
+          {/* Driver details */}
+          <div className="flex justify-between items-center">
+            <div className="flex items-center gap-3">
+              <div className="my-2 select-none rounded-full w-10 h-10 bg-blue-400 mx-auto flex items-center justify-center">
+                <h1 className="text-lg text-white">
+                  {captain?.fullname?.firstname[0]}
+                  {captain?.fullname?.lastname[0]}
+                </h1>
+    </div>
+
+              <div>
+                <h1 className="text-lg font-semibold leading-6">
+                  {captain?.fullname?.firstname} {captain?.fullname?.lastname}{" "}
+                  <span className="text-xs font-semibold text-amber-600">
+                    ★ {Number(captain?.ratingAvg || 5).toFixed(1)}
+                  </span>
+                </h1>
+                <p className="text-xs flex items-center gap-1 text-gray-500 ">
+                  <Phone size={12} />
+                  {captain?.phone}
+                </p>
+    </div>
+    </div>
+
+            <div className="text-right">
+              <p className="text-xs text-gray-500 ">Earnings</p>
+              <h1 className="font-semibold">{currency.symbol} {earnings.total}</h1>
+              <p className="text-[11px] text-gray-400">Today: {currency.symbol} {earnings.today}</p>
+    </div>
+    </div>
+
+          {/* Ride details */}
+          <div className="flex justify-around items-center mt-2 py-4 rounded-lg bg-zinc-800">
+            <div className="flex flex-col items-center text-white">
+              <h1 className="mb-1 text-xl">{rides?.accepted}</h1>
+              <p className="text-xs text-gray-400 text-center leading-3">
+                Rides
+                <br />
+                Accepted
+              </p>
+    </div>
+            <div className="flex flex-col items-center text-white">
+              <h1 className="mb-1 text-xl">{rides?.distanceTravelled}</h1>
+              <p className="text-xs text-gray-400 text-center leading-3">
+                Km
+                <br />
+                Travelled
+              </p>
+    </div>
+            <div className="flex flex-col items-center text-white">
+              <h1 className="mb-1 text-xl">{rides?.cancelled}</h1>
+              <p className="text-xs text-gray-400 text-center leading-3">
+                Rides
+                <br />
+                Cancelled
+              </p>
+    </div>
+    </div>
+
+          {/* Driver Wallet Summary */}
+          <button
+            type="button"
+            onClick={() => {
+              fetchWallet();
+              setWalletModalOpen(true);
+            }}
+            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border text-left transition-colors ${
+              wallet.isBlocked
+                ? "bg-red-50 border-red-200 hover:bg-red-100"
+                : Number(wallet.walletBalance) < 0
+                ? "bg-amber-50 border-amber-200 hover:bg-amber-100"
+                : "bg-zinc-50 border-zinc-200 hover:bg-zinc-100"
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <Wallet
+                size={16}
+                className={
+                  wallet.isBlocked || Number(wallet.walletBalance) < 0
+                    ? "text-red-600"
+                    : "text-emerald-700"
+                }
+              />
+              <div>
+                <p className="text-xs font-semibold text-zinc-800">
+                  Driver Wallet{" "}
+                  {wallet.isBlocked && (
+                    <span className="ml-1 bg-red-600 text-white text-[10px] px-1.5 py-0.5 rounded-full">
+                      Blocked
+                    </span>
+                  )}
+                </p>
+                <p className="text-[11px] text-zinc-500">
+                  {wallet.isBlocked
+                    ? "Debt limit reached — tap to top up"
+                    : "Tap for ledger & top-up"}
+                </p>
+    </div>
+    </div>
+            <span
+              className={`text-sm font-bold ${
+                Number(wallet.walletBalance) < 0 ? "text-red-700" : "text-emerald-700"
+              }`}
+            >
+              {Number(wallet.walletBalance) < 0 ? "-" : ""}
+              {currency.symbol} {Math.abs(Number(wallet.walletBalance || 0)).toLocaleString()}
+            </span>
+          </button>
+
+          {/* Car details */}
+          <div className="flex justify-between border-2 items-center pl-3 py-2 rounded-lg">
+            <div>
+              <h1 className="text-lg font-semibold leading-6 tracking-tighter ">
+                {captain?.vehicle?.number}
+              </h1>
+              <p className="text-xs text-gray-500 flex items-center">
+                {captain?.vehicle?.color} |
+                <User size={12} strokeWidth={2.5} /> {captain?.vehicle?.capacity}
+              </p>
+    </div>
+
+            <img
+              className="rounded-full h-16 scale-x-[-1]"
+              src={
+                captain?.vehicle?.type == "car" || captain?.vehicle?.type == "bus"
+                  ? `/${captain.vehicle.type}.png`
+                  : `/${captain.vehicle.type}.webp`
+              }
+              alt="Driver picture"
+            />
+    </div>
+    </div>
+      )}
+
+      <NewRide
+        rideData={newRide}
+        pendingRides={pendingRides}
+        setPendingRides={setPendingRides}
+        otp={otp}
+        setOtp={setOtp}
+        showBtn={showBtn}
+        showPanel={showNewRidePanel}
+        setShowPanel={setShowNewRidePanel}
+        showPreviousPanel={setShowCaptainDetailsPanel}
+        loading={loading}
+        acceptRide={acceptRide}
+        sendCounterBid={sendCounterBid}
+        ignorePendingRide={ignorePendingRide}
+        verifyOTP={verifyOTP}
+        endRide={endRide}
+        cancelRide={cancelRide}
+        etaToPickup={etaToPickup}
+        error={error}
+      />
+
+      <DriverWalletModal
+        open={walletModalOpen}
+        onClose={() => setWalletModalOpen(false)}
+        wallet={wallet}
+        currencySymbol={currency.symbol}
+        onTopUp={handleWalletTopUp}
+        loading={walletLoading}
+      />
+    </div>
+  );
+}
+
+export default CaptainHomeScreen;

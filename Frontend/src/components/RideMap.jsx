@@ -1,0 +1,463 @@
+import { useEffect, useRef, useState } from "react";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
+
+const GOOGLE_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API;
+const hasGoogleKey = Boolean(GOOGLE_API_KEY && !GOOGLE_API_KEY.startsWith("<"));
+
+let googleLoaderPromise = null;
+function loadGoogleMapsSdk(apiKey) {
+  if (window.google?.maps) return Promise.resolve(window.google.maps);
+  if (googleLoaderPromise) return googleLoaderPromise;
+
+  googleLoaderPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}`;
+    script.async = true;
+    script.defer = true;
+    script.onload = () => {
+      if (window.google?.maps) resolve(window.google.maps);
+      else reject(new Error("Google Maps SDK unavailable"));
+    };
+    script.onerror = () => reject(new Error("Failed to load Google Maps SDK"));
+    document.head.appendChild(script);
+  });
+  return googleLoaderPromise;
+}
+
+function createHtmlOverlay(maps, map, position, html, anchor = { x: 0.5, y: 0.5 }, onClick = null) {
+  class HtmlOverlay extends maps.OverlayView {
+    constructor() {
+      super();
+      this.position = position;
+      this.div = null;
+    }
+    onAdd() {
+      const div = document.createElement("div");
+      div.style.position = "absolute";
+      div.style.transform = `translate(${-anchor.x * 100}%, ${-anchor.y * 100}%)`;
+      div.innerHTML = html;
+      if (onClick) {
+        div.style.cursor = "pointer";
+        div.addEventListener("click", (e) => {
+          e.stopPropagation();
+          onClick();
+        });
+      } else {
+        div.style.pointerEvents = "none";
+      }
+      this.div = div;
+      this.getPanes().overlayMouseTarget.appendChild(div);
+    }
+    draw() {
+      if (!this.div) return;
+      const projection = this.getProjection();
+      if (!projection) return;
+      const point = projection.fromLatLngToDivPixel(
+        new maps.LatLng(this.position[0], this.position[1])
+      );
+      if (point) {
+        this.div.style.left = `${point.x}px`;
+        this.div.style.top = `${point.y}px`;
+      }
+    }
+    onRemove() {
+      if (this.div?.parentNode) {
+        this.div.parentNode.removeChild(this.div);
+      }
+      this.div = null;
+    }
+    updatePosition(pos) {
+      this.position = pos;
+      this.draw();
+    }
+  }
+  const overlay = new HtmlOverlay();
+  overlay.setMap(map);
+  return overlay;
+}
+
+const createLeafletPin = (html, size = [32, 32]) =>
+  L.divIcon({
+    className: "ieride-custom-pin",
+    html,
+    iconSize: size,
+    iconAnchor: [size[0] / 2, size[1] / 2],
+  });
+
+const vehicleImage = {
+  car: "/car.png",
+  bus: "/bus.png",
+  auto: "/auto.webp",
+  bike: "/bike.webp",
+};
+
+function GoogleRideMap({
+  center,
+  routeCoords = [],
+  driverLocation = null,
+  showDriverPin = false,
+  userLocation = null,
+  showUserPin = false,
+  userPinLabel = "Rider",
+  onUserPinClick = null,
+  etaLabel = "",
+  vehicleType = "car",
+  onFallback,
+}) {
+  const containerRef = useRef(null);
+  const mapRef = useRef(null);
+  const mapsApiRef = useRef(null);
+  const routePolylineRef = useRef(null);
+  const pickupOverlayRef = useRef(null);
+  const destOverlayRef = useRef(null);
+  const carOverlayRef = useRef(null);
+  const userOverlayRef = useRef(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const prevAuthFailure = window.gm_authFailure;
+    window.gm_authFailure = () => {
+      if (!cancelled && onFallback) onFallback();
+      if (typeof prevAuthFailure === "function") prevAuthFailure();
+    };
+
+    loadGoogleMapsSdk(GOOGLE_API_KEY)
+      .then((maps) => {
+        if (cancelled || !containerRef.current || mapRef.current) return;
+        mapsApiRef.current = maps;
+        const initialCenter =
+          Array.isArray(center) && center[0] != null && center[1] != null
+            ? { lat: center[0], lng: center[1] }
+            : { lat: 4.8067, lng: 7.0378 };
+
+        mapRef.current = new maps.Map(containerRef.current, {
+          center: initialCenter,
+          zoom: 15,
+          disableDefaultUI: true,
+          gestureHandling: "greedy",
+          clickableIcons: false,
+        });
+        setReady(true);
+      })
+      .catch(() => {
+        if (!cancelled && onFallback) onFallback();
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map || routeCoords.length > 0) return;
+    if (Array.isArray(center) && center[0] != null && center[1] != null) {
+      map.panTo({ lat: center[0], lng: center[1] });
+    }
+  }, [ready, center, routeCoords.length]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const maps = mapsApiRef.current;
+    if (!ready || !map || !maps) return;
+
+    if (routePolylineRef.current) {
+      routePolylineRef.current.setMap(null);
+      routePolylineRef.current = null;
+    }
+    if (pickupOverlayRef.current) {
+      pickupOverlayRef.current.setMap(null);
+      pickupOverlayRef.current = null;
+    }
+    if (destOverlayRef.current) {
+      destOverlayRef.current.setMap(null);
+      destOverlayRef.current = null;
+    }
+
+    if (!Array.isArray(routeCoords) || routeCoords.length < 2) return;
+
+    const path = routeCoords.map(([lat, lng]) => ({ lat, lng }));
+    const polyline = new maps.Polyline({
+      path,
+      geodesic: true,
+      strokeColor: "#111827",
+      strokeOpacity: 0.9,
+      strokeWeight: 5,
+    });
+    polyline.setMap(map);
+    routePolylineRef.current = polyline;
+
+    pickupOverlayRef.current = createHtmlOverlay(
+      maps,
+      map,
+      routeCoords[0],
+      `<div style="width:18px;height:18px;border-radius:50%;background:#16a34a;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4)"></div>`
+    );
+    destOverlayRef.current = createHtmlOverlay(
+      maps,
+      map,
+      routeCoords[routeCoords.length - 1],
+      `<div style="width:18px;height:18px;border-radius:50%;background:#dc2626;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4)"></div>`
+    );
+
+    const bounds = new maps.LatLngBounds();
+    path.forEach((pt) => bounds.extend(pt));
+    map.fitBounds(bounds, 56);
+  }, [ready, routeCoords]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const maps = mapsApiRef.current;
+    if (!ready || !map || !maps) return;
+
+    if (carOverlayRef.current) {
+      carOverlayRef.current.setMap(null);
+      carOverlayRef.current = null;
+    }
+    if (
+      !showDriverPin ||
+      !Array.isArray(driverLocation) ||
+      driverLocation[0] == null ||
+      driverLocation[1] == null
+    ) {
+      return;
+    }
+
+    const imgSrc = vehicleImage[vehicleType] || "/car.png";
+    const bubbleHtml = etaLabel
+      ? `<div style="position:relative;background:#111827;color:#fff;font-size:11px;font-weight:700;padding:3px 8px;border-radius:9999px;white-space:nowrap;box-shadow:0 3px 8px rgba(0,0,0,0.35);margin-bottom:4px;">
+          ${etaLabel}
+          <div style="position:absolute;left:50%;bottom:-5px;transform:translateX(-50%);width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:5px solid #111827;"></div>
+        </div>`
+      : "";
+
+    carOverlayRef.current = createHtmlOverlay(
+      maps,
+      map,
+      driverLocation,
+      `<div style="display:flex;flex-direction:column;align-items:center;">
+        ${bubbleHtml}
+        <img src="${imgSrc}" style="width:44px;height:44px;object-fit:contain;filter:drop-shadow(0 5px 6px rgba(0,0,0,0.45));" />
+      </div>`,
+      { x: 0.5, y: etaLabel ? 0.72 : 0.5 }
+    );
+  }, [ready, driverLocation, showDriverPin, etaLabel, vehicleType]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const maps = mapsApiRef.current;
+    if (!ready || !map || !maps) return;
+
+    if (userOverlayRef.current) {
+      userOverlayRef.current.setMap(null);
+      userOverlayRef.current = null;
+    }
+    if (
+      !showUserPin ||
+      !Array.isArray(userLocation) ||
+      userLocation[0] == null ||
+      userLocation[1] == null
+    ) {
+      return;
+    }
+
+    userOverlayRef.current = createHtmlOverlay(
+      maps,
+      map,
+      userLocation,
+      `<div style="display:flex;flex-direction:column;align-items:center;">
+        <div style="background:#2563eb;color:#fff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:9999px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.3);margin-bottom:3px;">${userPinLabel}</div>
+        <div style="width:14px;height:14px;border-radius:50%;background:#2563eb;border:2.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4);"></div>
+      </div>`,
+      { x: 0.5, y: 0.82 },
+      onUserPinClick ? () => onUserPinClick(userLocation) : null
+    );
+  }, [ready, userLocation, showUserPin, userPinLabel, onUserPinClick]);
+
+  return <div ref={containerRef} className="w-full h-full z-0" />;
+}
+
+function LeafletRideMap({
+  center,
+  routeCoords = [],
+  driverLocation = null,
+  showDriverPin = false,
+  userLocation = null,
+  showUserPin = false,
+  userPinLabel = "Rider",
+  onUserPinClick = null,
+  etaLabel = "",
+  vehicleType = "car",
+}) {
+  const containerRef = useRef(null);
+  const mapRef = useRef(null);
+  const routeLayerRef = useRef(null);
+  const carMarkerRef = useRef(null);
+  const userMarkerRef = useRef(null);
+
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const initialCenter =
+      Array.isArray(center) && center[0] != null && center[1] != null
+        ? center
+        : [6.5244, 3.3792];
+
+    const map = L.map(containerRef.current, {
+      center: initialCenter,
+      zoom: 15,
+      zoomControl: false,
+      attributionControl: false,
+    });
+
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+    }).addTo(map);
+
+    mapRef.current = map;
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || routeCoords.length > 0) return;
+    if (Array.isArray(center) && center[0] != null && center[1] != null) {
+      map.setView(center, 15, { animate: true });
+    }
+  }, [center, routeCoords.length]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (routeLayerRef.current) {
+      routeLayerRef.current.remove();
+      routeLayerRef.current = null;
+    }
+
+    if (!Array.isArray(routeCoords) || routeCoords.length < 2) return;
+
+    const pickupIcon = createLeafletPin(
+      `<div style="width:18px;height:18px;border-radius:50%;background:#16a34a;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4)"></div>`,
+      [18, 18]
+    );
+    const destinationIcon = createLeafletPin(
+      `<div style="width:18px;height:18px;border-radius:50%;background:#dc2626;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4)"></div>`,
+      [18, 18]
+    );
+
+    const group = L.layerGroup().addTo(map);
+    const polyline = L.polyline(routeCoords, {
+      color: "#111827",
+      weight: 5,
+      opacity: 0.85,
+    }).addTo(group);
+
+    L.marker(routeCoords[0], { icon: pickupIcon }).addTo(group);
+    L.marker(routeCoords[routeCoords.length - 1], { icon: destinationIcon }).addTo(group);
+
+    routeLayerRef.current = group;
+    map.fitBounds(polyline.getBounds(), { padding: [48, 48] });
+  }, [routeCoords]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (
+      !showDriverPin ||
+      !Array.isArray(driverLocation) ||
+      driverLocation[0] == null ||
+      driverLocation[1] == null
+    ) {
+      if (carMarkerRef.current) {
+        carMarkerRef.current.remove();
+        carMarkerRef.current = null;
+      }
+      return;
+    }
+
+    const imgSrc = vehicleImage[vehicleType] || "/car.png";
+    const bubbleHtml = etaLabel
+      ? `<div style="position:relative;background:#111827;color:#fff;font-size:11px;font-weight:700;padding:3px 8px;border-radius:9999px;white-space:nowrap;box-shadow:0 3px 8px rgba(0,0,0,0.35);margin-bottom:4px;">
+          ${etaLabel}
+          <div style="position:absolute;left:50%;bottom:-5px;transform:translateX(-50%);width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:5px solid #111827;"></div>
+        </div>`
+      : "";
+
+    const carIcon = L.divIcon({
+      className: "ieride-custom-pin",
+      html: `<div style="display:flex;flex-direction:column;align-items:center;pointer-events:none;">
+        ${bubbleHtml}
+        <img src="${imgSrc}" style="width:44px;height:44px;object-fit:contain;filter:drop-shadow(0 5px 6px rgba(0,0,0,0.45));" />
+      </div>`,
+      iconSize: [70, etaLabel ? 72 : 44],
+      iconAnchor: [35, etaLabel ? 52 : 22],
+    });
+
+    if (!carMarkerRef.current) {
+      carMarkerRef.current = L.marker(driverLocation, { icon: carIcon }).addTo(map);
+    } else {
+      carMarkerRef.current.setIcon(carIcon);
+      carMarkerRef.current.setLatLng(driverLocation);
+    }
+  }, [driverLocation, showDriverPin, etaLabel, vehicleType]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (
+      !showUserPin ||
+      !Array.isArray(userLocation) ||
+      userLocation[0] == null ||
+      userLocation[1] == null
+    ) {
+      if (userMarkerRef.current) {
+        userMarkerRef.current.remove();
+        userMarkerRef.current = null;
+      }
+      return;
+    }
+
+    const userIcon = L.divIcon({
+      className: "ieride-custom-pin",
+      html: `<div style="display:flex;flex-direction:column;align-items:center;${onUserPinClick ? "cursor:pointer;" : "pointer-events:none;"}">
+        <div style="background:#2563eb;color:#fff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:9999px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.3);margin-bottom:3px;">${userPinLabel}</div>
+        <div style="width:14px;height:14px;border-radius:50%;background:#2563eb;border:2.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4);"></div>
+      </div>`,
+      iconSize: [52, 38],
+      iconAnchor: [26, 31],
+    });
+
+    if (!userMarkerRef.current) {
+      userMarkerRef.current = L.marker(userLocation, { icon: userIcon }).addTo(map);
+    } else {
+      userMarkerRef.current.setIcon(userIcon);
+      userMarkerRef.current.setLatLng(userLocation);
+    }
+
+    userMarkerRef.current.off("click");
+    if (onUserPinClick) {
+      userMarkerRef.current.on("click", () => onUserPinClick(userLocation));
+    }
+  }, [userLocation, showUserPin, userPinLabel, onUserPinClick]);
+
+  return <div ref={containerRef} className="w-full h-full z-0" />;
+}
+
+function RideMap(props) {
+  const [useFallback, setUseFallback] = useState(!hasGoogleKey);
+  if (useFallback) {
+    return <LeafletRideMap {...props} />;
+  }
+  return <GoogleRideMap {...props} onFallback={() => setUseFallback(true)} />;
+}
+
+export default RideMap;

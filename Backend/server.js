@@ -1,0 +1,89 @@
+// Node 25+ compatibility guard for jsonwebtoken/buffer-equal-constant-time
+const buffer = require("buffer");
+if (!buffer.SlowBuffer) {
+  buffer.SlowBuffer = buffer.Buffer;
+}
+
+require("dotenv").config();
+const fs = require("fs");
+const path = require("path");
+const socket = require("./socket");
+const express = require("express");
+const { createServer } = require("http");
+const app = express();
+const server = createServer(app);
+
+socket.initializeSocket(server);
+
+const cors = require("cors");
+const cookieParser = require("cookie-parser");
+const morgan = require("morgan");
+
+const userRoutes = require("./routes/user.routes");
+const captainRoutes = require("./routes/captain.routes");
+const mapsRoutes = require("./routes/maps.routes");
+const rideRoutes = require("./routes/ride.routes");
+const mailRoutes = require("./routes/mail.routes");
+const keepServerRunning = require("./services/active.service");
+const dbStream = require("./services/logging.service");
+const { getBackendMode } = require("./lib/backend-config");
+require("./config/db");
+const PORT = process.env.PORT || 3000;
+
+if (process.env.ENVIRONMENT == "production") {
+  app.use(
+    morgan(":method :url :status :response-time ms - :res[content-length]", {
+      stream: dbStream,
+    })
+  );
+} else {
+  app.use(morgan("dev"));
+}
+app.use(
+  cors({
+    origin: true,
+    credentials: true,
+  })
+);
+app.use(cookieParser());
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+if (process.env.ENVIRONMENT == "production" && process.env.SERVER_URL) {
+  keepServerRunning();
+}
+
+app.get("/health", (req, res) => {
+  res.status(200).json({
+    status: "ok",
+    app: "ieRide",
+    backend: getBackendMode(),
+  });
+});
+
+app.get("/reload", (req, res) => {
+  res.json("Server Reloaded");
+});
+
+app.use("/user", userRoutes);
+app.use("/captain", captainRoutes);
+app.use("/map", mapsRoutes);
+app.use("/ride", rideRoutes);
+app.use("/mail", mailRoutes);
+
+// Serve built React frontend when running inside the unified Docker/Render container
+const frontendDistPath = path.join(__dirname, "..", "Frontend", "dist");
+if (fs.existsSync(frontendDistPath)) {
+  app.use(express.static(frontendDistPath));
+  app.get("*", (req, res) => {
+    res.sendFile(path.join(frontendDistPath, "index.html"));
+  });
+} else {
+  app.get("/", (req, res) => {
+    res.json({ app: "ieRide", status: "running", backend: getBackendMode() });
+  });
+}
+
+server.listen(PORT, () => {
+  console.log(`ieRide server listening on port ${PORT} (backend: ${getBackendMode()})`);
+});

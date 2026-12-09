@@ -1,0 +1,9 @@
+tasks.md
+node_modules/
+*/node_modules/
+.env
+*.env
+!.env.example
+Frontend/dist/
+Backend/data/
+.DS_Store
