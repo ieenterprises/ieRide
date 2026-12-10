@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 
-import { ChevronRight, CircleUserRound, History, KeyRound, Menu, X } from "lucide-react";
+import { ChevronRight, CircleUserRound, Download, History, KeyRound, Menu, X } from "lucide-react";
 import Button from "./Button";
+import DownloadAppModal from "./DownloadAppModal";
 import axios from "axios";
 import { Link, useNavigate } from "react-router-dom";
 import Console from "../utils/console";
@@ -12,6 +13,7 @@ function Sidebar() {
   const userDataKey = isCaptain ? "captain_userData" : "userData";
   const token = localStorage.getItem(tokenKey);
   const [showSidebar, setShowSidebar] = useState(false);
+  const [downloadModalOpen, setDownloadModalOpen] = useState(false);
 
   const [newUser, setNewUser] = useState({});
 
@@ -120,10 +122,30 @@ function Sidebar() {
               <ChevronRight />
             </div>
           </Link>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowSidebar(false);
+              setDownloadModalOpen(true);
+            }}
+            className="w-full flex items-center justify-between py-4 cursor-pointer hover:bg-zinc-100 rounded-xl px-3 text-left"
+          >
+            <div className="flex gap-3">
+              <Download /> <h1>Download App</h1>
+            </div>
+            <div>
+              <ChevronRight />
+            </div>
+          </button>
         </div>
 
         <Button title={"Logout"} classes={"bg-red-600"} fun={logout} />
       </div>
+      <DownloadAppModal
+        open={downloadModalOpen}
+        onClose={() => setDownloadModalOpen(false)}
+      />
     </>
   );
 }

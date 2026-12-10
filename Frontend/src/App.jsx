@@ -20,13 +20,23 @@ import {
 } from "./screens/";
 import { logger } from "./utils/logger";
 import { BusinessLogo } from "./components/BusinessLogo";
+import DownloadAppModal from "./components/DownloadAppModal";
 import { SocketDataContext } from "./contexts/SocketContext";
 import { useEffect, useContext, useState } from "react";
+import { Download } from "lucide-react";
+
+function checkIsDesktop() {
+  if (typeof window === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  const isTouchTabletOrPhone =
+    /Android|iPhone|iPad|iPod|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  return !isTouchTabletOrPhone && window.innerWidth >= 1024;
+}
 
 function App() {
-  const [isWideScreen, setIsWideScreen] = useState(
-    () => typeof window !== "undefined" && window.innerWidth >= 640
-  );
+  const [isDesktop, setIsDesktop] = useState(checkIsDesktop);
+  const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [paneWidth, setPaneWidth] = useState(() => {
     const saved = Number(localStorage.getItem("ieride_pane_width"));
     return Number.isFinite(saved) && saved >= 320 ? saved : 384;
@@ -34,7 +44,7 @@ function App() {
   const [isDragging, setIsDragging] = useState(false);
 
   useEffect(() => {
-    const onResize = () => setIsWideScreen(window.innerWidth >= 640);
+    const onResize = () => setIsDesktop(checkIsDesktop());
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -63,7 +73,7 @@ function App() {
     <div className={`w-full h-dvh flex items-center ${isDragging ? "select-none" : ""}`}>
       <div
         className="relative w-full h-full bg-white overflow-hidden shrink-0"
-        style={isWideScreen ? { width: `${paneWidth}px` } : undefined}
+        style={isDesktop ? { width: `${paneWidth}px` } : undefined}
       >
         <BrowserRouter>
           <LoggingWrapper />
@@ -131,25 +141,41 @@ function App() {
           </Routes>
         </BrowserRouter>
       </div>
-      {/* Draggable divider for Tablets & Desktop (hidden on phones) */}
-      <div
-        onPointerDown={() => setIsDragging(true)}
-        title="Drag left or right to resize"
-        className={`hidden sm:block w-[2px] h-full cursor-col-resize bg-zinc-300 hover:bg-blue-500 transition-colors shrink-0 z-30 touch-none ${
-          isDragging ? "bg-blue-500" : ""
-        }`}
+      {/* Draggable divider and side panel for Desktop (Windows, macOS, Linux) only */}
+      {isDesktop && (
+        <>
+          <div
+            onPointerDown={() => setIsDragging(true)}
+            title="Drag left or right to resize"
+            className={`w-[2px] h-full cursor-col-resize bg-zinc-300 hover:bg-blue-500 transition-colors shrink-0 z-30 touch-none ${
+              isDragging ? "bg-blue-500" : ""
+            }`}
+          />
+          <div className="relative flex-1 h-full bg-[#eae1fe] overflow-hidden select-none">
+            <div className="absolute top-4 right-4 z-10 flex items-center gap-2 bg-white/90 backdrop-blur px-3 py-1.5 rounded-full shadow-md">
+              <BusinessLogo size={32} />
+              <span className="text-sm font-bold tracking-tight text-black">ieRide</span>
+            </div>
+            <img
+              className="w-full h-full object-cover mx-auto select-none"
+              src="/side_illustration.jpg"
+              alt="Side image"
+            />
+            <button
+              type="button"
+              onClick={() => setDownloadModalOpen(true)}
+              className="absolute bottom-4 right-4 z-10 flex items-center gap-2 bg-black hover:bg-zinc-800 text-white px-4 py-2.5 rounded-full shadow-lg text-sm font-semibold transition-colors cursor-pointer"
+            >
+              <Download size={16} />
+              <span>Download App</span>
+            </button>
+          </div>
+        </>
+      )}
+      <DownloadAppModal
+        open={downloadModalOpen}
+        onClose={() => setDownloadModalOpen(false)}
       />
-      <div className="hidden sm:block relative flex-1 h-full bg-[#eae1fe] overflow-hidden select-none">
-        <div className="absolute top-4 right-4 z-10 flex items-center gap-2 bg-white/90 backdrop-blur px-3 py-1.5 rounded-full shadow-md">
-          <BusinessLogo size={32} />
-          <span className="text-sm font-bold tracking-tight text-black">ieRide</span>
-        </div>
-        <img
-          className="w-full h-full object-cover mx-auto select-none"
-          src="/side_illustration.jpg"
-          alt="Side image"
-        />
-      </div>
     </div>
   );
 }
