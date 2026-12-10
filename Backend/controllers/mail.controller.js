@@ -115,9 +115,15 @@ module.exports.forgotPassword = asyncHandler(async (req, res) => {
     note: "If you didn’t request a password reset, you can safely ignore this email. Your current password will remain unchanged. <br/>This verification link is valid for <strong>15 minutes</strong> only.",
   });
 
-  await sendMail(user.email, "ieRide - Reset Password", mailHtml);
-
-  res.status(200).json({ message: "Reset password email sent successfully" });
+  try {
+    await sendMail(user.email, "ieRide - Reset Password", mailHtml);
+    return res.status(200).json({ message: "Reset password email sent successfully" });
+  } catch (error) {
+    console.error("Error sending reset password email:", error);
+    return res
+      .status(500)
+      .json({ message: error?.message || "Failed to send reset password email" });
+  }
 });
 
 // Reset Password

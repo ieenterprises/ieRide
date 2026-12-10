@@ -43,8 +43,9 @@ function ForgotPassword() {
                 startCooldown();
 
             } catch (error) {
-                showAlert('Some error occured', error.response.data.message, 'failure');
-                Console.log(error.response.data.message);
+                const msg = error.response?.data?.message || 'Failed to send reset password email';
+                showAlert('Some error occured', msg, 'failure');
+                Console.log(msg);
             } finally {
                 setLoading(false);
             }

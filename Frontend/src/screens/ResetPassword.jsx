@@ -52,13 +52,14 @@ function ResetPassword() {
             showAlert('Password reset successfully!', response.data.message, 'success');
             Console.log(response);
             setTimeout(() => {
-                navigate('/')
-            }, 5000)
+                navigate(userType === 'captain' ? '/captain/login' : '/login')
+            }, 3000)
         } catch (error) {
-            showAlert('Some error occured!', error.response.data.message, 'failure');
+            const msg = error.response?.data?.message || 'Failed to reset password';
+            showAlert('Some error occured!', msg, 'failure');
             setTimeout(() => {
                 navigate('/' + userType + '/forgot-password')
-            }, 5000);
+            }, 3000);
             Console.log(error);
         } finally {
             setLoading(false);
