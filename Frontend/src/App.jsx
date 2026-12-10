@@ -135,12 +135,10 @@ function App() {
       <div
         onPointerDown={() => setIsDragging(true)}
         title="Drag left or right to resize"
-        className={`hidden sm:flex items-center justify-center w-2 h-full cursor-col-resize bg-black/90 hover:bg-blue-600 transition-colors shrink-0 z-30 touch-none ${
-          isDragging ? "bg-blue-600" : ""
+        className={`hidden sm:block w-[2px] h-full cursor-col-resize bg-zinc-300 hover:bg-blue-500 transition-colors shrink-0 z-30 touch-none ${
+          isDragging ? "bg-blue-500" : ""
         }`}
-      >
-        <div className="w-0.5 h-10 bg-white/80 rounded-full" />
-      </div>
+      />
       <div className="hidden sm:block relative flex-1 h-full bg-[#eae1fe] overflow-hidden select-none">
         <div className="absolute top-4 right-4 z-10 flex items-center gap-2 bg-white/90 backdrop-blur px-3 py-1.5 rounded-full shadow-md">
           <BusinessLogo size={32} />
