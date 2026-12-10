@@ -1,7 +1,7 @@
 const { app, BrowserWindow, session, shell } = require("electron");
 const path = require("path");
 
-const APP_URL = process.env.IERIDE_APP_URL || "https://ieride-app.onrender.com";
+const APP_URL = process.env.IERIDE_APP_URL || "https://ieride.apps.iecloudbase.com/";
 
 function createWindow() {
   const win = new BrowserWindow({
