@@ -3,6 +3,16 @@ const fs = require("fs");
 const path = require("path");
 
 const DEFAULT_URL = "https://ieride.apps.iecloudbase.com/";
+let mainWindow = null;
+let pendingDeepLink = null;
+
+if (process.defaultApp) {
+  if (process.argv.length >= 2) {
+    app.setAsDefaultProtocolClient("ieride", process.execPath, [path.resolve(process.argv[1])]);
+  }
+} else {
+  app.setAsDefaultProtocolClient("ieride");
+}
 
 function getBundledUrl() {
   try {
@@ -38,6 +48,42 @@ function saveAppUrl(url) {
   const normalized = /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`;
   fs.writeFileSync(getSavedConfigPath(), JSON.stringify({ appUrl: normalized }, null, 2));
   return normalized;
+}
+
+function resolveDeepLink(rawDeepLink, baseUrl) {
+  if (!rawDeepLink || !rawDeepLink.startsWith("ieride://")) return null;
+  try {
+    const parsed = new URL(rawDeepLink);
+    if (parsed.hostname === "open") {
+      const fullUrl = parsed.searchParams.get("url");
+      if (fullUrl) return fullUrl;
+      const relPath = parsed.searchParams.get("path");
+      if (relPath) {
+        const cleanBase = baseUrl.replace(/\/+$/, "");
+        const cleanPath = relPath.startsWith("/") ? relPath : `/${relPath}`;
+        return `${cleanBase}${cleanPath}`;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function findDeepLinkInArgv(argv) {
+  return (argv || []).find((arg) => typeof arg === "string" && arg.startsWith("ieride://")) || null;
+}
+
+function openDeepLinkInWindow(rawDeepLink) {
+  const target = resolveDeepLink(rawDeepLink, getActiveAppUrl());
+  if (!target) return;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+    mainWindow.loadURL(target);
+  } else {
+    pendingDeepLink = rawDeepLink;
+  }
 }
 
 function buildFallbackHtml(currentUrl, reason) {
@@ -96,6 +142,7 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
+  mainWindow = win;
 
   const showFallback = (reason) => {
     if (showingFallback) return;
@@ -148,16 +195,39 @@ function createWindow() {
     return { action: "allow" };
   });
 
-  win.loadURL(activeUrl);
+  const initialDeepLink = pendingDeepLink || findDeepLinkInArgv(process.argv);
+  pendingDeepLink = null;
+  const startTarget = resolveDeepLink(initialDeepLink, activeUrl) || activeUrl;
+  win.loadURL(startTarget);
 }
 
-app.whenReady().then(() => {
-  createWindow();
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", (_event, commandLine) => {
+    const deepLink = findDeepLinkInArgv(commandLine);
+    if (deepLink) {
+      openDeepLinkInWindow(deepLink);
+    } else if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
   });
-});
 
-app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
-});
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    openDeepLinkInWindow(url);
+  });
+
+  app.whenReady().then(() => {
+    createWindow();
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin") app.quit();
+  });
+}

@@ -47,6 +47,14 @@ const VerifyEmail = () => {
       setResponse("Invalid verification link.");
     }
   }, [emailVerificationToken]);
+  const isInNativeApp =
+    typeof navigator !== "undefined" &&
+    (/Electron/i.test(navigator.userAgent) || /; wv\)/i.test(navigator.userAgent));
+  const deepLinkHref =
+    typeof window !== "undefined"
+      ? `ieride://open?path=${encodeURIComponent(window.location.pathname + window.location.search)}`
+      : "ieride://open";
+
   return (
     <div className="w-full h-dvh flex flex-col items-center justify-center text-center p-4">
 
@@ -57,6 +65,14 @@ const VerifyEmail = () => {
         {loading ? <Spinner /> : response}
       </p>
       <p className="my-4">{loading && "Verifying your email..."}</p>
+      {!isInNativeApp && (
+        <a
+          href={deepLinkHref}
+          className="mb-3 inline-block w-full bg-zinc-100 hover:bg-zinc-200 text-zinc-900 font-semibold text-sm py-3 rounded-lg transition-colors"
+        >
+          Open in ieRide App
+        </a>
+      )}
       <Button
         title={"Go to Home"}
         fun={() => navigate(userType === 'captain' ? '/captain/home' : '/home')}

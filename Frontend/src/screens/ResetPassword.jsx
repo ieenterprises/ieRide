@@ -66,6 +66,14 @@ function ResetPassword() {
         }
     }
 
+    const isInNativeApp =
+        typeof navigator !== 'undefined' &&
+        (/Electron/i.test(navigator.userAgent) || /; wv\)/i.test(navigator.userAgent));
+    const deepLinkHref =
+        typeof window !== 'undefined'
+            ? `ieride://open?path=${encodeURIComponent(window.location.pathname + window.location.search)}`
+            : 'ieride://open';
+
     return (
         <div className="w-full h-dvh flex flex-col p-4 pt-6">
             <Alert
@@ -75,6 +83,14 @@ function ResetPassword() {
                 onClose={hideAlert}
                 type={alert.type}
             />
+            {!isInNativeApp && token && (
+                <a
+                    href={deepLinkHref}
+                    className="mb-3 block text-center bg-zinc-100 hover:bg-zinc-200 text-zinc-900 font-semibold text-xs py-2.5 px-3 rounded-lg transition-colors"
+                >
+                    Open in ieRide App
+                </a>
+            )}
             <div className="flex items-center gap-3 mb-2">
                 <button
                     type="button"

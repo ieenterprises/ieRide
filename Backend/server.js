@@ -65,6 +65,23 @@ app.get("/reload", (req, res) => {
   res.json("Server Reloaded");
 });
 
+app.get("/.well-known/assetlinks.json", (req, res) => {
+  const fingerprint = process.env.ANDROID_SHA256_FINGERPRINT || "";
+  const fingerprints = fingerprint
+    ? fingerprint.split(",").map((s) => s.trim()).filter(Boolean)
+    : [];
+  res.json([
+    {
+      relation: ["delegate_permission/common.handle_all_urls"],
+      target: {
+        namespace: "android_app",
+        package_name: "com.ieenterprises.ieride",
+        sha256_cert_fingerprints: fingerprints,
+      },
+    },
+  ]);
+});
+
 app.use("/user", userRoutes);
 app.use("/captain", captainRoutes);
 app.use("/map", mapsRoutes);

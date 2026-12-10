@@ -51,6 +51,30 @@ public class MainActivity extends AppCompatActivity {
         return trimmed;
     }
 
+    private String resolveDeepLinkUrl(Intent intent) {
+        if (intent == null) return null;
+        Uri data = intent.getData();
+        if (data == null) return null;
+
+        String scheme = data.getScheme();
+        if ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme)) {
+            return data.toString();
+        }
+        if ("ieride".equalsIgnoreCase(scheme) && "open".equalsIgnoreCase(data.getHost())) {
+            String fullUrl = data.getQueryParameter("url");
+            if (!TextUtils.isEmpty(fullUrl)) {
+                return fullUrl;
+            }
+            String relPath = data.getQueryParameter("path");
+            if (!TextUtils.isEmpty(relPath)) {
+                String base = activeUrl.endsWith("/") ? activeUrl.substring(0, activeUrl.length() - 1) : activeUrl;
+                if (!relPath.startsWith("/")) relPath = "/" + relPath;
+                return base + relPath;
+            }
+        }
+        return null;
+    }
+
     private void showFallbackPage(String reason) {
         if (showingFallback || webView == null) return;
         showingFallback = true;
@@ -178,6 +202,18 @@ public class MainActivity extends AppCompatActivity {
         });
 
         setContentView(webView);
-        webView.loadUrl(activeUrl);
+        String deepLink = resolveDeepLinkUrl(getIntent());
+        webView.loadUrl(!TextUtils.isEmpty(deepLink) ? deepLink : activeUrl);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String deepLink = resolveDeepLinkUrl(intent);
+        if (!TextUtils.isEmpty(deepLink) && webView != null) {
+            showingFallback = false;
+            webView.loadUrl(deepLink);
+        }
     }
 }

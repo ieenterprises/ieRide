@@ -17,6 +17,14 @@
   "build": {
     "appId": "com.ieenterprises.ieride",
     "productName": "ieRide",
+    "protocols": [
+      {
+        "name": "ieRide",
+        "schemes": [
+          "ieride"
+        ]
+      }
+    ],
     "directories": {
       "output": "dist"
     },
