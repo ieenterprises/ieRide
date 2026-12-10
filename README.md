@@ -1,15 +1,14 @@
 <div align="center">
-    <img src="/Frontend//public/logo-quickride-green.png" height="100px" >
+    <img src="https://raw.githubusercontent.com/ieenterprises/logo/main/Company%20Logo%203.png" height="100px" alt="ieRide Logo" />
 </div>
 
-# QuickRide - Full Stack Ride Booking Application
+# ieRide - Full Stack Ride Booking Application
 
-QuickRide is a feature-rich project built using modern web technologies. It replicates the core features and functionalities of the existing ride booking platforms, including **user authentication**, **ride booking**, **real-time location tracking**, **fare calculation** and **real-time communication**. The application features a clean and responsive user interface, ensuring an intuitive user experience. Designed as a learning and portfolio project, it showcases skills in **frontend and backend development, API integration, and real-time features**.
-
+ieRide is a feature-rich hybrid ride-booking web application built using modern web technologies. It provides **user authentication**, **ride booking with fare bidding**, **real-time GPS location tracking**, **Google Maps routing & fare calculation**, **Driver Wallet & commission tracking**, and **real-time rider-driver communication**. The application features a clean, responsive mobile-first interface alongside a desktop preview layout.
 
 ---
 
-⭐ **If you found this project helpful or interesting, please consider giving it a star on [GitHub](https://github.com/asif-khan-2k19/QuickRide)! It helps others discover the project and keeps me motivated to improve it.** ⭐
+⭐ **If you found this project helpful or interesting, please consider giving it a star on [GitHub](https://github.com/ieenterprises/ieRide)!** ⭐
 
 ---
 
@@ -20,25 +19,26 @@ QuickRide is a feature-rich project built using modern web technologies. It repl
 3. [Screenshots](#screenshots)
 4. [Quick Start](#quick-start)
 5. [Environment Variables](#environment-variables)
-6. [Contributing](#contributing)
-7. [License](#license)
+6. [Deployment (Render Blueprint)](#deployment-render-blueprint)
+7. [Contributing](#contributing)
+8. [License](#license)
 
 ---
 
 ## ⚙️ Tech Stack
 
 <p align="center">
-  <img src="https://skillicons.dev/icons?i=html,css,js,react,nodejs,express,mongo,tailwind,gcp,npm,vercel,git,gmail,postman&perline=7" />
+  <img src="https://skillicons.dev/icons?i=html,css,js,react,nodejs,express,postgres,mongo,tailwind,docker,npm,git&perline=6" />
 </p>
 
-| **Category**       | **Technologies / Tools**                                              |
-| ------------------ | --------------------------------------------------------------------- |
-| **Frontend**       | HTML, CSS, React.js, Tailwind CSS, Google Maps                        |
-| **Backend**        | Node.js, Express.js, MongoDB, Socket IO, NodeMailer, Google Maps APIs |
-| **Authentication** | JWT (JSON Web Token), bcrypt                                          |
-| **Deployment**     | Vercel, Render                                                        |
-| **Dev Tools**      | Postman, npm, Nodemon, ESLint, Custom Logger                          |
-
+| **Category**       | **Technologies / Tools**                                                      |
+| ------------------ | ----------------------------------------------------------------------------- |
+| **Frontend**       | React.js, Vite, Tailwind CSS, Google Maps JS SDK, Leaflet fallback, Socket.IO |
+| **Backend**        | Node.js, Express.js, PostgreSQL / MongoDB / Local Disk, Socket.IO, Nodemailer |
+| **Maps & Routing** | Google Maps JS API, Geocoding API, Places API (New), Routes API               |
+| **Authentication** | JWT (JSON Web Token), bcrypt, Email Verification, Password Reset              |
+| **Deployment**     | Docker, GitHub Actions (`ghcr.io`), Render Blueprint (`render.yaml`)          |
+| **Dev Tools**      | npm, Nodemon, ESLint                                                          |
 
 ---
 
@@ -46,50 +46,41 @@ QuickRide is a feature-rich project built using modern web technologies. It repl
 
 ### 🔐 Authentication & Authorization
 
-- Secure email/password login with full form validation
+- Secure email/password login with password reveal/hide toggle and form validation
 - Email verification and logout functionality
-- Forgot and change password support
-- Role-based access control (User and Captain)
+- Forgot and change password support via email reset links
+- Role-based access control (**User** and **Driver**)
 - Session handling and route protection (unauthorized access is blocked)
 
 ### 🧑🏻 User Management
 
 - Edit personal profile details (name, email, phone)
-- Ride history tracking
-- Form validation for all user inputs
+- Ride history tracking and shareable Ride Pass (PNG & PDF with ieRide logo)
+- Driver star ratings (1–5) and reviews after ride completion
 
 ### 📍 Location & Mapping
 
-- Pickup and destination selection with address auto-complete
-- Real-time location tracking on interactive maps
-- Route visualization with distance and estimated time calculation
+- Pickup and destination selection with Google Places address auto-complete
+- High-accuracy GPS location pinpointing and live tracking on Google Maps
+- Road-network route visualization with distance and ETA calculation
 
-### 🚖 Ride Booking System
+### 🚖 Ride Booking & Fare Bidding
 
-- Supports multiple ride types: Car, Bike, and Auto
+- Supports multiple vehicle types: **Car**, **Bus**, **Auto**, and **Bike**
+- Rider fare offer & real-time Driver counter-offers (inDrive-style bidding)
 - Live ride status updates: Pending, Accepted, Ongoing, Completed, Cancelled
-- Concurrency control: A ride request can only be accepted by one captain
-- Automatic ride cancellation after timeout
-- Accurate fare estimation based on distance and time
+- Cancellation allowed before OTP verification; locked once OTP is verified and the ride starts
+
+### 💰 Driver Wallet & Commission System
+
+- Tracks driver wallet balance and immutable transaction ledger (`wallet_transactions`)
+- Automatic booking fee & 20% platform commission settlement on ride completion
+- Configurable debt blocking limit (`-₦5,000` NGN / `-15` International) with instant wallet top-up
 
 ### 🔄 Real-Time Updates
 
-- Socket-based updates for ride status and live locations
-- Real-time in-app chat between rider and captain
-- Chat messages are stored in the database with timestamps
-- Access control ensures only assigned rider and captain can view the conversation
-
-### 👨‍✈️ Captain (Driver) Interface
-
-- Accept or reject incoming ride requests
-- Real-time updates for trip progress
-- Role-specific access to ride-related actions
-
-### 🧰 System Utilities
-
-- Custom logger to persist frontend and backend logs in the database
-- Force reset feature to clear all local app data and recover from unstable states
-- Popup alert system for immediate feedback (success, error, warning)
+- Socket.IO updates for ride requests, live GPS locations, and ride status
+- Real-time in-app chat between rider and driver stored with timestamps
 
 ---
 
@@ -117,9 +108,9 @@ QuickRide is a feature-rich project built using modern web technologies. It repl
 </details>
 
 <details>
-<summary>Captain Module</summary>
+<summary>Driver Module</summary>
 
-![Captain Module](./Frontend/public/screens/captain-module.png)
+![Driver Module](./Frontend/public/screens/captain-module.png)
 
 </details>
 
@@ -129,18 +120,16 @@ QuickRide is a feature-rich project built using modern web technologies. It repl
 
 ### 📁 Project Structure
 
-```
-
-📂 Backend      // Node.js + Express server
-📂 Frontend     // React.js application
-
+```text
+📂 Backend      // Node.js + Express + Socket.IO server
+📂 Frontend     // React.js + Vite application
 ```
 
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/asif-khan-2k19/QuickRide.git
-cd QuickRide
+git clone https://github.com/ieenterprises/ieRide.git
+cd ieRide
 ```
 
 ### 2. Install Dependencies
@@ -182,8 +171,7 @@ npm run dev
 
 ## 🌐 Environment Variables
 
-Create `.env` files in both `Frontend/` and `Backend/` directories.
-`.env.example` files are already present in the folders.
+Create `.env` files in both `Frontend/` and `Backend/` directories. `.env.example` files are already present in both folders.
 
 ### Frontend `.env`
 
@@ -191,23 +179,34 @@ Create `.env` files in both `Frontend/` and `Backend/` directories.
 VITE_SERVER_URL=http://localhost:3000
 VITE_ENVIRONMENT=development
 VITE_RIDE_TIMEOUT=90000
+VITE_GOOGLE_MAPS_API=<your-google-maps-api-key>
 ```
 
 ### Backend `.env`
 
 ```env
 PORT=3000
-RELOAD_INTERVAL = 10
 SERVER_URL=http://localhost:3000
 CLIENT_URL=http://localhost:5173
 ENVIRONMENT=development
-MONGODB_PROD_URL=<your-mongodb-atlas-url>
-MONGODB_DEV_URL=mongodb://127.0.0.1:27017/quickRide
+DATA_BACKEND=local
+DATABASE_URL=<your-postgres-connection-string>
+MONGODB_DEV_URL=mongodb://127.0.0.1:27017/ieRide
 JWT_SECRET=<your-jwt-secret>
 GOOGLE_MAPS_API=<your-google-maps-api-key>
-MAIL_USER=<your-gmail-id>
-MAIL_PASS=<your-app-password>
+MAIL_USER=<your-smtp-user>
+MAIL_PASS=<your-smtp-password>
+SMTP_HOST=mail.iecloudbase.com
+SMTP_PORT=465
+SMTP_SECURE=true
 ```
+
+---
+
+## 🚀 Deployment (Render Blueprint)
+
+1. Add `VITE_GOOGLE_MAPS_API` under **GitHub Repository Settings → Secrets and variables → Actions** so `.github/workflows/build-ieride.yml` builds and pushes `ghcr.io/ieenterprises/ieride:main`.
+2. In **Render Dashboard → New → Blueprint**, connect `ieenterprises/ieRide` — `render.yaml` provisions the `ieride-app` Docker service, `ieride-db` PostgreSQL database, and persistent disk.
 
 ---
 
@@ -226,7 +225,7 @@ We welcome community contributions! To contribute:
 
 ## 📝 License
 
-This project is licensed under the [MIT License](LICENSE).
+This project is licensed under the [MIT License](https://github.com/ieenterprises/ieRide/blob/main/LICENSE).
 
 ---
 
