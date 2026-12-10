@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
-const GOOGLE_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API;
-const hasGoogleKey = Boolean(GOOGLE_API_KEY && !GOOGLE_API_KEY.startsWith("<"));
+const BUILD_GOOGLE_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API;
+const hasBuildGoogleKey = Boolean(BUILD_GOOGLE_API_KEY && !BUILD_GOOGLE_API_KEY.startsWith("<"));
 
 let googleLoaderPromise = null;
 function loadGoogleMapsSdk(apiKey) {
@@ -93,6 +93,7 @@ const vehicleImage = {
 };
 
 function GoogleRideMap({
+  apiKey,
   center,
   routeCoords = [],
   driverLocation = null,
@@ -123,7 +124,7 @@ function GoogleRideMap({
       if (typeof prevAuthFailure === "function") prevAuthFailure();
     };
 
-    loadGoogleMapsSdk(GOOGLE_API_KEY)
+    loadGoogleMapsSdk(apiKey)
       .then((maps) => {
         if (cancelled || !containerRef.current || mapRef.current) return;
         mapsApiRef.current = maps;
@@ -453,11 +454,42 @@ function LeafletRideMap({
 }
 
 function RideMap(props) {
-  const [useFallback, setUseFallback] = useState(!hasGoogleKey);
-  if (useFallback) {
+  const [apiKey, setApiKey] = useState(hasBuildGoogleKey ? BUILD_GOOGLE_API_KEY : "");
+  const [checkedRuntime, setCheckedRuntime] = useState(hasBuildGoogleKey);
+  const [useFallback, setUseFallback] = useState(false);
+
+  useEffect(() => {
+    if (hasBuildGoogleKey) return;
+    let cancelled = false;
+    fetch(`${import.meta.env.VITE_SERVER_URL || ""}/map/config`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        if (data?.googleMapsApiKey) {
+          setApiKey(data.googleMapsApiKey);
+        } else {
+          setUseFallback(true);
+        }
+        setCheckedRuntime(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setUseFallback(true);
+          setCheckedRuntime(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (useFallback || (checkedRuntime && !apiKey)) {
     return <LeafletRideMap {...props} />;
   }
-  return <GoogleRideMap {...props} onFallback={() => setUseFallback(true)} />;
+  if (!checkedRuntime) {
+    return <LeafletRideMap {...props} />;
+  }
+  return <GoogleRideMap {...props} apiKey={apiKey} onFallback={() => setUseFallback(true)} />;
 }
 
 export default RideMap;
