@@ -13,6 +13,9 @@ on:
 permissions:
   contents: write
 
+env:
+  IERIDE_APP_URL: ${{ vars.IERIDE_APP_URL || 'https://ieride.apps.iecloudbase.com/' }}
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -21,6 +24,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Write desktop server config
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          @{ appUrl = $env:IERIDE_APP_URL } | ConvertTo-Json | Set-Content app-config.json
       - name: Build Windows Installer
         working-directory: desktop
         run: |
@@ -38,6 +46,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Write desktop server config
+        working-directory: desktop
+        run: |
+          printf '{"appUrl":"%s"}\n' "$IERIDE_APP_URL" > app-config.json
       - name: Build macOS DMG
         working-directory: desktop
         run: |
@@ -55,6 +67,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Write desktop server config
+        working-directory: desktop
+        run: |
+          printf '{"appUrl":"%s"}\n' "$IERIDE_APP_URL" > app-config.json
       - name: Build Linux AppImage
         working-directory: desktop
         run: |
@@ -79,7 +95,7 @@ jobs:
       - name: Build Android APK
         working-directory: android
         run: |
-          gradle assembleRelease
+          gradle assembleRelease "-PIERIDE_APP_URL=$IERIDE_APP_URL"
           cp app/build/outputs/apk/release/app-release.apk ieRide-Android.apk
       - uses: actions/upload-artifact@v4
         with:

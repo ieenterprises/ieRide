@@ -22,7 +22,8 @@
     },
     "files": [
       "main.js",
-      "icon.png"
+      "icon.png",
+      "app-config.json"
     ],
     "win": {
       "target": [

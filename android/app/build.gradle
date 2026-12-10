@@ -2,9 +2,15 @@ plugins {
     id 'com.android.application'
 }
 
+def ierideAppUrl = project.findProperty('IERIDE_APP_URL') ?: 'https://ieride.apps.iecloudbase.com/'
+
 android {
     namespace 'com.ieenterprises.ieride'
     compileSdk 34
+
+    buildFeatures {
+        buildConfig true
+    }
 
     defaultConfig {
         applicationId "com.ieenterprises.ieride"
@@ -12,6 +18,7 @@ android {
         targetSdk 34
         versionCode 1
         versionName "1.0.0"
+        buildConfigField "String", "START_URL", "\"${ierideAppUrl}\""
     }
 
     buildTypes {
