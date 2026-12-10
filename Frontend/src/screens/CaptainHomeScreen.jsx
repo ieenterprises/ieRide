@@ -273,7 +273,7 @@ function CaptainHomeScreen() {
               console.error("An unknown error occurred.");
           }
         },
-        { enableHighAccuracy: true, timeout: 10000 }
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
       );
     }
   };
@@ -584,7 +584,7 @@ function CaptainHomeScreen() {
         });
       },
       (err) => console.error("GPS watch error:", err),
-      { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
     );
 
     return () => navigator.geolocation.clearWatch(watchId);

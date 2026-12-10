@@ -377,7 +377,8 @@ function UserHomeScreen() {
         },
         (error) => {
           console.error("Error fetching position:", error);
-        }
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
       );
     }
   };
@@ -419,7 +420,7 @@ function UserHomeScreen() {
         setLocatingPickup(false);
         showAlert("Location Denied", "Please allow location access in your browser to use GPS.", "failure");
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
     );
   };
 
@@ -717,25 +718,30 @@ function UserHomeScreen() {
     };
   }, [confirmedRideData]);
 
-  // Watch Rider GPS while ride is accepted/ongoing (only when riding for self)
+  // Watch Rider GPS continuously for accurate pin + stream live location while ride is accepted/ongoing (when riding for self)
   useEffect(() => {
-    if (!navigator.geolocation || !confirmedRideData?._id) return;
-    if (confirmedRideData?.bookingFor === "other" || bookingFor === "other") return;
+    if (!navigator.geolocation) return;
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
         const { latitude, longitude } = position.coords;
         setMapCenter([latitude, longitude]);
-        setPickupCoords([latitude, longitude]);
-        socket.emit("update-location-user", {
-          rideId: confirmedRideData._id,
-          location: { ltd: latitude, lng: longitude },
-        });
+        if (
+          confirmedRideData?._id &&
+          confirmedRideData?.bookingFor !== "other" &&
+          bookingFor !== "other"
+        ) {
+          setPickupCoords([latitude, longitude]);
+          socket.emit("update-location-user", {
+            rideId: confirmedRideData._id,
+            location: { ltd: latitude, lng: longitude },
+          });
+        }
       },
       () => {},
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
     );
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [confirmedRideData?._id]);
+  }, [confirmedRideData?._id, confirmedRideData?.bookingFor, bookingFor]);
 
   const etaToUser =
     confirmedRideData && !rideStarted && driverLocation && routeCoords.length > 0
