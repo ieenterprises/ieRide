@@ -40,13 +40,6 @@ const VerifyEmail = () => {
     }
   };
 
-  useEffect(() => {
-    if (emailVerificationToken) {
-      verifyEmail();
-    } else {
-      setResponse("Invalid verification link.");
-    }
-  }, [emailVerificationToken]);
   const isInNativeApp =
     typeof navigator !== "undefined" &&
     (/Electron/i.test(navigator.userAgent) || /; wv\)/i.test(navigator.userAgent));
@@ -54,6 +47,17 @@ const VerifyEmail = () => {
     typeof window !== "undefined"
       ? `ieride://open?path=${encodeURIComponent(window.location.pathname + window.location.search)}`
       : "ieride://open";
+
+  useEffect(() => {
+    if (emailVerificationToken && !isInNativeApp && typeof window !== "undefined") {
+      window.location.href = deepLinkHref;
+    }
+    if (emailVerificationToken) {
+      verifyEmail();
+    } else {
+      setResponse("Invalid verification link.");
+    }
+  }, [emailVerificationToken]);
 
   return (
     <div className="w-full h-dvh flex flex-col items-center justify-center text-center p-4">

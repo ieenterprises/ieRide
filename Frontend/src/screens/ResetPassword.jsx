@@ -1,7 +1,7 @@
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react';
 import { Button, Input } from '../components';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from "react-hook-form";
 import Console from '../utils/console';
 import axios from 'axios';
@@ -73,6 +73,12 @@ function ResetPassword() {
         typeof window !== 'undefined'
             ? `ieride://open?path=${encodeURIComponent(window.location.pathname + window.location.search)}`
             : 'ieride://open';
+
+    useEffect(() => {
+        if (token && !isInNativeApp && typeof window !== 'undefined') {
+            window.location.href = deepLinkHref;
+        }
+    }, [token]);
 
     return (
         <div className="w-full h-dvh flex flex-col p-4 pt-6">
