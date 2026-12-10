@@ -312,29 +312,39 @@ function MapLibreRideMap({
       attributionControl: false,
     });
 
+    let styleLoaded = false;
     let switchedToOsm = false;
-    map.on("error", () => {
-      if (switchedToOsm) return;
-      switchedToOsm = true;
-      map.setStyle({
-        version: 8,
-        sources: {
-          osm: {
-            type: "raster",
-            tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-            tileSize: 256,
+    const fallbackTimer = setTimeout(() => {
+      if (!styleLoaded && !switchedToOsm && mapRef.current) {
+        switchedToOsm = true;
+        map.setStyle({
+          version: 8,
+          sources: {
+            osm: {
+              type: "raster",
+              tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+              tileSize: 256,
+            },
           },
-        },
-        layers: [{ id: "osm", type: "raster", source: "osm" }],
-      });
-    });
+          layers: [{ id: "osm", type: "raster", source: "osm" }],
+        });
+      }
+    }, 8000);
 
     map.on("load", () => {
+      styleLoaded = true;
+      clearTimeout(fallbackTimer);
+      map.resize();
       setStyleReady(true);
     });
 
+    const ro = new ResizeObserver(() => map.resize());
+    ro.observe(containerRef.current);
+
     mapRef.current = map;
     return () => {
+      clearTimeout(fallbackTimer);
+      ro.disconnect();
       map.remove();
       mapRef.current = null;
       setStyleReady(false);
@@ -345,7 +355,11 @@ function MapLibreRideMap({
     const map = mapRef.current;
     if (!map || routeCoords.length > 0) return;
     if (Array.isArray(center) && center[0] != null && center[1] != null) {
-      map.easeTo({ center: [center[1], center[0]], duration: 400 });
+      map.easeTo({
+        center: [center[1], center[0]],
+        zoom: Math.max(map.getZoom(), 15),
+        duration: 400,
+      });
     }
   }, [center, routeCoords.length]);
 
