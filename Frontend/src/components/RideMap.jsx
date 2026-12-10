@@ -5,7 +5,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 const BUILD_GOOGLE_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API;
 const hasBuildGoogleKey = Boolean(BUILD_GOOGLE_API_KEY && !BUILD_GOOGLE_API_KEY.startsWith("<"));
 const MAP_PROVIDER = String(import.meta.env.VITE_MAP_PROVIDER || "").trim().toLowerCase();
-const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+const VECTOR_MAP_STYLE = "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json";
 
 let googleLoaderPromise = null;
 function loadGoogleMapsSdk(apiKey) {
@@ -306,7 +306,7 @@ function MapLibreRideMap({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: OPENFREEMAP_STYLE,
+      style: VECTOR_MAP_STYLE,
       center: initialCenter,
       zoom: 15,
       attributionControl: false,
@@ -314,22 +314,31 @@ function MapLibreRideMap({
 
     let styleLoaded = false;
     let switchedToOsm = false;
-    const fallbackTimer = setTimeout(() => {
-      if (!styleLoaded && !switchedToOsm && mapRef.current) {
-        switchedToOsm = true;
-        map.setStyle({
-          version: 8,
-          sources: {
-            osm: {
-              type: "raster",
-              tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-              tileSize: 256,
-            },
+    const switchToOsmRaster = () => {
+      if (switchedToOsm || !mapRef.current) return;
+      switchedToOsm = true;
+      map.setStyle({
+        version: 8,
+        sources: {
+          osm: {
+            type: "raster",
+            tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+            tileSize: 256,
           },
-          layers: [{ id: "osm", type: "raster", source: "osm" }],
-        });
+        },
+        layers: [{ id: "osm", type: "raster", source: "osm" }],
+      });
+    };
+
+    const fallbackTimer = setTimeout(() => {
+      if (!styleLoaded) switchToOsmRaster();
+    }, 6000);
+
+    map.on("error", (e) => {
+      if (e?.sourceId && e.sourceId !== "ieride-route") {
+        switchToOsmRaster();
       }
-    }, 8000);
+    });
 
     map.on("load", () => {
       styleLoaded = true;
