@@ -1,0 +1,108 @@
+name: Build and Release ieRide Desktop & Android
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "desktop/**"
+      - "android/**"
+      - ".github/workflows/build-apps.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build Windows Installer
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          npm run build:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-windows
+          path: desktop/dist/ieRide-Windows.exe
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build macOS DMG
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          npm run build:mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-macos
+          path: desktop/dist/ieRide-macOS.dmg
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build Linux AppImage
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          npm run build:linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-linux
+          path: desktop/dist/ieRide-Linux.AppImage
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - name: Build Android APK
+        working-directory: android
+        run: |
+          gradle assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ieRide-Android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-android
+          path: android/ieRide-Android.apk
+
+  publish-release:
+    needs: [build-windows, build-macos, build-linux, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish installers to latest GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: ieRide v1.0.0
+          make_latest: true
+          files: |
+            release-assets/ieRide-Windows.exe
+            release-assets/ieRide-macOS.dmg
+            release-assets/ieRide-Linux.AppImage
+            release-assets/ieRide-Android.apk
+          overwrite_files: true
