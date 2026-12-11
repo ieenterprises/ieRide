@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import map from "/map.png";
 import axios from "axios";
 import { useCaptain } from "../contexts/CaptainContext";
-import { Phone, User, Wallet } from "lucide-react";
+import { LocateFixed, MapPin, Phone, User, Wallet } from "lucide-react";
 import { SocketDataContext } from "../contexts/SocketContext";
 import { NewRide, RideMap, Sidebar } from "../components";
 import DriverWalletModal from "../components/DriverWalletModal";
@@ -43,6 +43,8 @@ function CaptainHomeScreen() {
     ltd: null,
     lng: null,
   });
+  const [manualDriverLocation, setManualDriverLocation] = useState(null);
+  const [pendingSaveLocation, setPendingSaveLocation] = useState(null);
   const [userLiveLocation, setUserLiveLocation] = useState(null);
   const [routeCoords, setRouteCoords] = useState([]);
   const [rideStarted, setRideStarted] = useState(false);
@@ -576,6 +578,7 @@ function CaptainHomeScreen() {
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
         const { latitude, longitude } = position.coords;
+        setManualDriverLocation(null);
         setRiderLocation({ ltd: latitude, lng: longitude });
         socket.emit("update-location-captain", {
           userId: captain._id,
@@ -620,10 +623,72 @@ function CaptainHomeScreen() {
     }
   }, [showBtn, newRide?.pickup, newRide?.destination, routeCoords.length]);
 
+  const handleDriverPinDragEnd = async (coords) => {
+    if (!Array.isArray(coords) || coords.length < 2) return;
+    const [lat, lng] = coords;
+    setPendingSaveLocation({ coords: [lat, lng], address: "Resolving address..." });
+    try {
+      const res = await axios.get(
+        `${import.meta.env.VITE_SERVER_URL}/map/reverse-geocode?lat=${lat}&lng=${lng}`
+      );
+      setPendingSaveLocation({
+        coords: [lat, lng],
+        address: res.data?.address || `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+      });
+    } catch {
+      setPendingSaveLocation({
+        coords: [lat, lng],
+        address: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+      });
+    }
+  };
+
+  const confirmSaveDriverLocation = () => {
+    if (!pendingSaveLocation?.coords) return;
+    const [lat, lng] = pendingSaveLocation.coords;
+    setManualDriverLocation([lat, lng]);
+    setRiderLocation({ ltd: lat, lng });
+    if (captain?._id) {
+      socket.emit("update-location-captain", {
+        userId: captain._id,
+        location: { ltd: lat, lng },
+      });
+    }
+    setPendingSaveLocation(null);
+    showAlert("Location Saved", "Your driver pin has been saved at this location.", "success");
+  };
+
+  const snapDriverToGps = () => {
+    if (!navigator.geolocation) {
+      showAlert("Location Unavailable", "Geolocation is not supported by your browser.", "failure");
+      return;
+    }
+    setManualDriverLocation(null);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const { latitude, longitude } = position.coords;
+        setManualDriverLocation(null);
+        setRiderLocation({ ltd: latitude, lng: longitude });
+        if (captain?._id) {
+          socket.emit("update-location-captain", {
+            userId: captain._id,
+            location: { ltd: latitude, lng: longitude },
+          });
+        }
+        showAlert("GPS Updated", "Pin moved to your exact GPS location.", "success");
+      },
+      () => {
+        showAlert("Location Denied", "Please allow location access to snap to your GPS position.", "failure");
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+    );
+  };
+
   const driverPoint =
-    riderLocation.ltd != null && riderLocation.lng != null
+    manualDriverLocation ||
+    (riderLocation.ltd != null && riderLocation.lng != null
       ? [riderLocation.ltd, riderLocation.lng]
-      : null;
+      : null);
   const pickupTarget = userLiveLocation || (routeCoords.length > 0 ? routeCoords[0] : null);
   const etaToPickup =
     showBtn === "otp" && driverPoint && pickupTarget
@@ -646,6 +711,8 @@ function CaptainHomeScreen() {
           routeCoords={routeCoords}
           driverLocation={driverPoint}
           showDriverPin={Boolean(driverPoint)}
+          draggableDriverPin={showBtn === "accept"}
+          onDriverLocationDragEnd={handleDriverPinDragEnd}
           userLocation={userLiveLocation || (routeCoords.length > 0 ? routeCoords[0] : null)}
           showUserPin={showBtn === "otp" || showBtn === "end-ride"}
           userPinLabel="Rider"
@@ -658,7 +725,54 @@ function CaptainHomeScreen() {
           }
           vehicleType={captain?.vehicle?.type || "car"}
         />
+        {showBtn === "accept" && (
+          <button
+            type="button"
+            onClick={snapDriverToGps}
+            title="Move pin to my exact GPS location"
+            className="absolute top-3 left-3 z-20 bg-white hover:bg-zinc-100 text-zinc-800 p-2.5 rounded-full shadow-md border border-zinc-200 cursor-pointer"
+          >
+            <LocateFixed size={20} />
+          </button>
+        )}
     </div>
+
+      {pendingSaveLocation && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl p-5 space-y-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                <MapPin size={20} />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-zinc-900">Save Driver Location?</h3>
+                <p className="text-xs text-zinc-500">
+                  Set this spot as your active pickup availability area.
+                </p>
+              </div>
+            </div>
+            <div className="bg-zinc-50 border border-zinc-200 rounded-xl p-3 text-xs text-zinc-700">
+              {pendingSaveLocation.address}
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingSaveLocation(null)}
+                className="flex-1 py-2.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-sm font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmSaveDriverLocation}
+                className="flex-1 py-2.5 rounded-xl bg-black hover:bg-zinc-800 text-white text-sm font-semibold"
+              >
+                Save Location
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showCaptainDetailsPanel && (
         <div className="absolute bottom-0 flex flex-col justify-start p-4 pb-14 gap-2 rounded-t-lg bg-white h-fit w-full shadow-lg z-10">

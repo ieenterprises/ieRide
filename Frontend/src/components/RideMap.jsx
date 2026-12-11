@@ -44,27 +44,109 @@ if (typeof window !== "undefined") {
     .catch(() => {});
 }
 
-function createHtmlOverlay(maps, map, position, html, anchor = { x: 0.5, y: 0.5 }, onClick = null) {
+function createHtmlOverlay(
+  maps,
+  map,
+  position,
+  html,
+  anchor = { x: 0.5, y: 0.5 },
+  onClick = null,
+  onDragEnd = null
+) {
   class HtmlOverlay extends maps.OverlayView {
     constructor() {
       super();
       this.position = position;
       this.div = null;
+      this.cleanupDrag = null;
     }
     onAdd() {
       const div = document.createElement("div");
       div.style.position = "absolute";
       div.style.transform = `translate(${-anchor.x * 100}%, ${-anchor.y * 100}%)`;
       div.innerHTML = html;
-      if (onClick) {
-        div.style.cursor = "pointer";
+
+      if (onClick || onDragEnd) {
+        div.style.cursor = onDragEnd ? "grab" : "pointer";
+        div.style.pointerEvents = "auto";
+        div.style.touchAction = "none";
+      } else {
+        div.style.pointerEvents = "none";
+      }
+
+      if (onDragEnd) {
+        let dragging = false;
+        let moved = false;
+        let startX = 0;
+        let startY = 0;
+        let startLeft = 0;
+        let startTop = 0;
+
+        const onPointerMove = (ev) => {
+          if (!dragging) return;
+          const dx = ev.clientX - startX;
+          const dy = ev.clientY - startY;
+          if (Math.abs(dx) > 4 || Math.abs(dy) > 4) moved = true;
+          div.style.left = `${startLeft + dx}px`;
+          div.style.top = `${startTop + dy}px`;
+        };
+
+        const onPointerUp = (ev) => {
+          if (!dragging) return;
+          dragging = false;
+          div.style.cursor = "grab";
+          map.setOptions({ gestureHandling: "greedy" });
+          window.removeEventListener("pointermove", onPointerMove);
+          window.removeEventListener("pointerup", onPointerUp);
+          window.removeEventListener("pointercancel", onPointerUp);
+
+          if (moved) {
+            const projection = this.getProjection();
+            if (projection) {
+              const finalLeft = parseFloat(div.style.left) || startLeft;
+              const finalTop = parseFloat(div.style.top) || startTop;
+              const latLng = projection.fromDivPixelToLatLng(
+                new maps.Point(finalLeft, finalTop)
+              );
+              if (latLng) {
+                this.position = [latLng.lat(), latLng.lng()];
+                onDragEnd([latLng.lat(), latLng.lng()]);
+              }
+            }
+          } else if (onClick) {
+            onClick();
+          }
+        };
+
+        const onPointerDown = (ev) => {
+          ev.stopPropagation();
+          dragging = true;
+          moved = false;
+          startX = ev.clientX;
+          startY = ev.clientY;
+          startLeft = parseFloat(div.style.left) || 0;
+          startTop = parseFloat(div.style.top) || 0;
+          div.style.cursor = "grabbing";
+          map.setOptions({ gestureHandling: "none" });
+          window.addEventListener("pointermove", onPointerMove);
+          window.addEventListener("pointerup", onPointerUp);
+          window.addEventListener("pointercancel", onPointerUp);
+        };
+
+        div.addEventListener("pointerdown", onPointerDown);
+        this.cleanupDrag = () => {
+          div.removeEventListener("pointerdown", onPointerDown);
+          window.removeEventListener("pointermove", onPointerMove);
+          window.removeEventListener("pointerup", onPointerUp);
+          window.removeEventListener("pointercancel", onPointerUp);
+        };
+      } else if (onClick) {
         div.addEventListener("click", (e) => {
           e.stopPropagation();
           onClick();
         });
-      } else {
-        div.style.pointerEvents = "none";
       }
+
       this.div = div;
       this.getPanes().overlayMouseTarget.appendChild(div);
     }
@@ -81,6 +163,7 @@ function createHtmlOverlay(maps, map, position, html, anchor = { x: 0.5, y: 0.5 
       }
     }
     onRemove() {
+      if (this.cleanupDrag) this.cleanupDrag();
       if (this.div?.parentNode) {
         this.div.parentNode.removeChild(this.div);
       }
@@ -116,8 +199,12 @@ function GoogleRideMap({
   routeCoords = [],
   driverLocation = null,
   showDriverPin = false,
+  draggableDriverPin = false,
+  onDriverLocationDragEnd = null,
   userLocation = null,
   showUserPin = false,
+  draggableUserPin = false,
+  onUserLocationDragEnd = null,
   userPinLabel = "Rider",
   onUserPinClick = null,
   etaLabel = "",
@@ -259,11 +346,13 @@ function GoogleRideMap({
       driverLocation,
       `<div style="display:flex;flex-direction:column;align-items:center;">
         ${bubbleHtml}
-        <img src="${imgSrc}" style="width:44px;height:44px;object-fit:contain;filter:drop-shadow(0 5px 6px rgba(0,0,0,0.45));" />
+        <img src="${imgSrc}" style="width:44px;height:44px;object-fit:contain;filter:drop-shadow(0 5px 6px rgba(0,0,0,0.45));pointer-events:none;" />
       </div>`,
-      { x: 0.5, y: etaLabel ? 0.72 : 0.5 }
+      { x: 0.5, y: etaLabel ? 0.72 : 0.5 },
+      null,
+      draggableDriverPin && onDriverLocationDragEnd ? onDriverLocationDragEnd : null
     );
-  }, [ready, driverLocation, showDriverPin, etaLabel, vehicleType]);
+  }, [ready, driverLocation, showDriverPin, draggableDriverPin, onDriverLocationDragEnd, etaLabel, vehicleType]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -292,9 +381,10 @@ function GoogleRideMap({
         <div style="width:14px;height:14px;border-radius:50%;background:#2563eb;border:2.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4);"></div>
       </div>`,
       { x: 0.5, y: 0.82 },
-      onUserPinClick ? () => onUserPinClick(userLocation) : null
+      onUserPinClick ? () => onUserPinClick(userLocation) : null,
+      draggableUserPin && onUserLocationDragEnd ? onUserLocationDragEnd : null
     );
-  }, [ready, userLocation, showUserPin, userPinLabel, onUserPinClick]);
+  }, [ready, userLocation, showUserPin, draggableUserPin, onUserLocationDragEnd, userPinLabel, onUserPinClick]);
 
   return <div ref={containerRef} className="w-full h-full z-0" />;
 }

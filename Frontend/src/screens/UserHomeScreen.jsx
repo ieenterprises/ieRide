@@ -52,6 +52,7 @@ function UserHomeScreen() {
   // Ride details
   const [pickupLocation, setPickupLocation] = useState("");
   const [pickupCoords, setPickupCoords] = useState(null);
+  const [manualPickupPin, setManualPickupPin] = useState(false);
   const [destinationLocation, setDestinationLocation] = useState("");
   const [selectedVehicle, setSelectedVehicle] = useState("car");
   const [bookingFor, setBookingFor] = useState("self");
@@ -330,6 +331,7 @@ function UserHomeScreen() {
   const setDefaults = () => {
     setPickupLocation("");
     setPickupCoords(null);
+    setManualPickupPin(false);
     setDestinationLocation("");
     setSelectedVehicle("car");
     setFare({
@@ -389,6 +391,7 @@ function UserHomeScreen() {
       return;
     }
     setLocatingPickup(true);
+    setManualPickupPin(false);
     navigator.geolocation.getCurrentPosition(
       async (position) => {
         const { latitude, longitude } = position.coords;
@@ -724,7 +727,9 @@ function UserHomeScreen() {
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
         const { latitude, longitude } = position.coords;
-        setMapCenter([latitude, longitude]);
+        if (!manualPickupPin) {
+          setMapCenter([latitude, longitude]);
+        }
         if (
           confirmedRideData?._id &&
           confirmedRideData?.bookingFor !== "other" &&
@@ -741,7 +746,51 @@ function UserHomeScreen() {
       { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
     );
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [confirmedRideData?._id, confirmedRideData?.bookingFor, bookingFor]);
+  }, [confirmedRideData?._id, confirmedRideData?.bookingFor, bookingFor, manualPickupPin]);
+
+  const applyPinToPickup = async (coords) => {
+    if (!Array.isArray(coords) || coords.length < 2) return;
+    const [lat, lng] = coords;
+    setManualPickupPin(true);
+    setMapCenter([lat, lng]);
+    setPickupCoords([lat, lng]);
+    setLocatingPickup(true);
+    try {
+      const res = await axios.get(
+        `${import.meta.env.VITE_SERVER_URL}/map/reverse-geocode?lat=${lat}&lng=${lng}`
+      );
+      setPickupLocation(res.data?.address || `${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+      if (res.data?.currency) setCurrency(res.data.currency);
+      setGeoContext({
+        lat,
+        lng,
+        countryCode: res.data?.countryCode || "",
+        state: res.data?.state || "",
+        city: res.data?.city || "",
+      });
+      setLocationSuggestion([]);
+    } catch {
+      setPickupLocation(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+    } finally {
+      setLocatingPickup(false);
+    }
+  };
+
+  const handleSelectSearchedPickup = async (address) => {
+    setPickupLocation(address);
+    setManualPickupPin(true);
+    try {
+      const res = await axios.get(
+        `${import.meta.env.VITE_SERVER_URL}/map/get-coordinates?address=${encodeURIComponent(address)}`
+      );
+      if (res.data?.ltd != null && res.data?.lng != null) {
+        setMapCenter([res.data.ltd, res.data.lng]);
+        setPickupCoords([res.data.ltd, res.data.lng]);
+      }
+    } catch {
+      // Coordinates resolved on Find Trip if geocoding fails
+    }
+  };
 
   const etaToUser =
     confirmedRideData && !rideStarted && driverLocation && routeCoords.length > 0
@@ -776,32 +825,10 @@ function UserHomeScreen() {
           showDriverPin={Boolean(confirmedRideData)}
           userLocation={mapCenter}
           showUserPin={Boolean(mapCenter)}
+          draggableUserPin={showFindTripPanel && !confirmedRideData?._id}
+          onUserLocationDragEnd={applyPinToPickup}
           userPinLabel="You"
-          onUserPinClick={async (coords) => {
-            if (!Array.isArray(coords) || coords.length < 2) return;
-            const [lat, lng] = coords;
-            setPickupCoords([lat, lng]);
-            setLocatingPickup(true);
-            try {
-              const res = await axios.get(
-                `${import.meta.env.VITE_SERVER_URL}/map/reverse-geocode?lat=${lat}&lng=${lng}`
-              );
-              setPickupLocation(res.data?.address || `${lat.toFixed(5)}, ${lng.toFixed(5)}`);
-              if (res.data?.currency) setCurrency(res.data.currency);
-              setGeoContext({
-                lat,
-                lng,
-                countryCode: res.data?.countryCode || "",
-                state: res.data?.state || "",
-                city: res.data?.city || "",
-              });
-              setLocationSuggestion([]);
-            } catch {
-              setPickupLocation(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
-            } finally {
-              setLocatingPickup(false);
-            }
-          }}
+          onUserPinClick={applyPinToPickup}
           etaLabel={
             etaToUser
               ? etaToUser.arrived
@@ -869,7 +896,7 @@ function UserHomeScreen() {
               <LocationSuggestions
                 suggestions={locationSuggestion}
                 setSuggestions={setLocationSuggestion}
-                setPickupLocation={setPickupLocation}
+                setPickupLocation={handleSelectSearchedPickup}
                 setDestinationLocation={setDestinationLocation}
                 input={selectedInput}
               />

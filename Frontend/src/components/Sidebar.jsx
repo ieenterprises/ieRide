@@ -83,7 +83,17 @@ function Sidebar() {
         } z-40 transition-all duration-300 flex flex-col justify-between p-4 pb-10 w-full h-dvh bg-white absolute top-0`}
       >
         <div className="overflow-y-auto">
-          <h1 className="font-semibold text-lg">Profile</h1>
+          <div className="flex items-center justify-between">
+            <h1 className="font-semibold text-lg">Profile</h1>
+            <button
+              type="button"
+              onClick={() => setShowSidebar(false)}
+              className="p-1.5 rounded-full hover:bg-zinc-100 text-zinc-700"
+              aria-label="Close profile"
+            >
+              <X size={20} />
+            </button>
+          </div>
 
           <div className="mt-4">
             <div className="my-2 select-none rounded-full w-16 h-16 bg-blue-400 mx-auto flex items-center justify-center overflow-hidden">
