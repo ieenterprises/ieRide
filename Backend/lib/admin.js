@@ -1,10 +1,19 @@
 const { saveFile } = require("./storage");
 
 function getAdminEmails() {
-  return (process.env.ADMIN_EMAILS || "ieenterprises.ai@gmail.com")
+  const combined = [
+    process.env.ADMIN_EMAIL || "",
+    process.env.ADMIN_EMAILS || "",
+  ]
+    .join(",")
     .split(",")
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
+
+  if (combined.length === 0) {
+    return ["ieenterprises.ai@gmail.com"];
+  }
+  return Array.from(new Set(combined));
 }
 
 function isAdminAccount(account) {
@@ -12,6 +21,36 @@ function isAdminAccount(account) {
   if (String(account.role || "").toLowerCase() === "admin") return true;
   const email = String(account.email || "").trim().toLowerCase();
   return Boolean(email && getAdminEmails().includes(email));
+}
+
+async function ensureAdminAccount() {
+  const adminEmail = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+  const adminPassword = process.env.ADMIN_PASSWORD;
+  if (!adminEmail || !adminPassword || adminPassword.startsWith("<")) return;
+
+  try {
+    const userModel = require("../models/user.model");
+    const existing = await userModel.findOne({ email: adminEmail });
+    if (!existing) {
+      const hashedPassword = await userModel.hashPassword(adminPassword);
+      await userModel.create({
+        fullname: { firstname: "ieRide", lastname: "Admin" },
+        email: adminEmail,
+        password: hashedPassword,
+        phone: "0000000000",
+        emailVerified: true,
+        role: "admin",
+      });
+      console.log(`Seeded admin account: ${adminEmail}`);
+    } else if (existing.role !== "admin" || !existing.emailVerified) {
+      await userModel.findOneAndUpdate(
+        { _id: existing._id },
+        { role: "admin", emailVerified: true }
+      );
+    }
+  } catch (err) {
+    console.warn("Admin seed skipped:", err.message);
+  }
 }
 
 async function saveBase64Upload(fileObj) {
@@ -32,5 +71,6 @@ async function saveBase64Upload(fileObj) {
 
 module.exports = {
   isAdminAccount,
+  ensureAdminAccount,
   saveBase64Upload,
 };

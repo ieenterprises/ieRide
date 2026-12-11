@@ -29,6 +29,7 @@ const keepServerRunning = require("./services/active.service");
 const dbStream = require("./services/logging.service");
 const { getBackendMode, getUploadDir } = require("./lib/backend-config");
 const { ensureUploadDir } = require("./lib/storage");
+const { ensureAdminAccount } = require("./lib/admin");
 require("./config/db");
 const PORT = process.env.PORT || 3000;
 
@@ -109,4 +110,5 @@ if (fs.existsSync(frontendDistPath)) {
 
 server.listen(PORT, () => {
   console.log(`ieRide server listening on port ${PORT} (backend: ${getBackendMode()})`);
+  ensureAdminAccount();
 });
