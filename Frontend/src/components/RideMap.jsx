@@ -188,10 +188,10 @@ const createLeafletPin = (html, size = [32, 32]) =>
   });
 
 const vehicleImage = {
-  car: "/car.png",
-  bus: "/bus.png",
-  auto: "/auto.webp",
-  bike: "/bike.webp",
+  car: "/car-pin.png",
+  bus: "/bus-pin.png",
+  auto: "/auto-pin.png",
+  bike: "/bike-pin.png",
 };
 
 function GoogleRideMap({
@@ -332,7 +332,7 @@ function GoogleRideMap({
       return;
     }
 
-    const imgSrc = vehicleImage[vehicleType] || "/car.png";
+    const imgSrc = vehicleImage[vehicleType] || "/car-pin.png";
     const bubbleHtml = etaLabel
       ? `<div style="position:relative;background:#111827;color:#fff;font-size:11px;font-weight:700;padding:3px 8px;border-radius:9999px;white-space:nowrap;box-shadow:0 3px 8px rgba(0,0,0,0.35);margin-bottom:4px;">
           ${etaLabel}
@@ -493,7 +493,7 @@ function LeafletRideMap({
       return;
     }
 
-    const imgSrc = vehicleImage[vehicleType] || "/car.png";
+    const imgSrc = vehicleImage[vehicleType] || "/car-pin.png";
     const bubbleHtml = etaLabel
       ? `<div style="position:relative;background:#111827;color:#fff;font-size:11px;font-weight:700;padding:3px 8px;border-radius:9999px;white-space:nowrap;box-shadow:0 3px 8px rgba(0,0,0,0.35);margin-bottom:4px;">
           ${etaLabel}

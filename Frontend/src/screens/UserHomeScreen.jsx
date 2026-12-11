@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { LocateFixed } from "lucide-react";
+import { LocateFixed, Search } from "lucide-react";
 import { useUser } from "../contexts/UserContext";
 import map from "/map.png";
 import {
@@ -75,6 +75,7 @@ function UserHomeScreen() {
 
   // Panels
   const [showFindTripPanel, setShowFindTripPanel] = useState(true);
+  const [findTripCollapsed, setFindTripCollapsed] = useState(false);
   const [showSelectVehiclePanel, setShowSelectVehiclePanel] = useState(false);
   const [showSelectRiderPanel, setShowSelectRiderPanel] = useState(false);
   const [showSelectPaymentPanel, setShowSelectPaymentPanel] = useState(false);
@@ -864,9 +865,29 @@ function UserHomeScreen() {
         />
       </div>
       {/* Find a trip component */}
-      {showFindTripPanel && (
+      {showFindTripPanel && findTripCollapsed && (
+        <button
+          type="button"
+          onClick={() => setFindTripCollapsed(false)}
+          title="Search trip"
+          className="absolute top-3 left-3 z-20 p-3 rounded-full bg-white shadow-md hover:bg-zinc-100 text-zinc-900 border border-zinc-200 transition-colors cursor-pointer"
+        >
+          <Search size={20} />
+        </button>
+      )}
+      {showFindTripPanel && !findTripCollapsed && (
         <div className="absolute b-0 flex flex-col justify-start p-4 pb-2 gap-4 rounded-b-lg bg-white h-fit w-full">
-          <h1 className="text-2xl font-semibold">Find a trip</h1>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setFindTripCollapsed(true)}
+              title="Minimize Find a trip"
+              className="p-2 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-900 transition-colors cursor-pointer"
+            >
+              <Search size={18} />
+            </button>
+            <h1 className="text-2xl font-semibold">Find a trip</h1>
+          </div>
           <div className="flex items-center relative w-full h-fit">
             <div className="h-3/5 w-[3px] flex flex-col items-center justify-between bg-black rounded-full absolute mx-5 z-10 pointer-events-none">
               <div className="w-2 h-2 rounded-full border-[3px]  bg-white border-black"></div>

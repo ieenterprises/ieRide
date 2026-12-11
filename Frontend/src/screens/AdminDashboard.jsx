@@ -14,6 +14,7 @@ import {
   TrendingUp,
   Users,
   Car,
+  X,
   XCircle,
 } from "lucide-react";
 import { resolveAssetUrl } from "../utils/fileUpload";
@@ -33,6 +34,7 @@ function AdminDashboard() {
   const [suspendPhone, setSuspendPhone] = useState("");
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState(null);
 
   const fetchOverview = async () => {
     try {
@@ -343,16 +345,20 @@ function AdminDashboard() {
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 {u.idDocument?.url ? (
-                  <a
-                    href={resolveAssetUrl(u.idDocument.url)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-blue-600 underline"
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewDoc({
+                        url: resolveAssetUrl(u.idDocument.url),
+                        name: u.idDocument.name || "ID Document",
+                      })
+                    }
+                    className="inline-flex items-center gap-1 text-xs text-blue-600 underline cursor-pointer"
                   >
                     <FileText size={13} />
-                    {u.idDocument.name || "View ID Document"}
+                    {u.idDocument.name || "Preview ID Document"}
                     <ExternalLink size={11} />
-                  </a>
+                  </button>
                 ) : (
                   <span className="text-[11px] text-zinc-400">No ID document uploaded</span>
                 )}
@@ -507,15 +513,19 @@ function AdminDashboard() {
 
               <div className="space-y-1">
                 {d.idDocument?.url ? (
-                  <a
-                    href={resolveAssetUrl(d.idDocument.url)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-blue-600 underline"
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewDoc({
+                        url: resolveAssetUrl(d.idDocument.url),
+                        name: d.idDocument.name || "Driver ID Document",
+                      })
+                    }
+                    className="inline-flex items-center gap-1 text-xs text-blue-600 underline cursor-pointer"
                   >
-                    <FileText size={13} /> ID: {d.idDocument.name || "View ID"}
+                    <FileText size={13} /> ID: {d.idDocument.name || "Preview ID"}
                     <ExternalLink size={11} />
-                  </a>
+                  </button>
                 ) : (
                   <p className="text-[11px] text-zinc-400">No ID document uploaded</p>
                 )}
@@ -523,15 +533,19 @@ function AdminDashboard() {
                 {d.vehicleDocuments?.length > 0 ? (
                   <div className="flex flex-wrap gap-2 pt-1">
                     {d.vehicleDocuments.map((doc, idx) => (
-                      <a
+                      <button
+                        type="button"
                         key={idx}
-                        href={resolveAssetUrl(doc.url)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] bg-blue-50 text-blue-700 px-2 py-1 rounded border border-blue-200 underline"
+                        onClick={() =>
+                          setPreviewDoc({
+                            url: resolveAssetUrl(doc.url),
+                            name: doc.name || `Vehicle Doc ${idx + 1}`,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] bg-blue-50 text-blue-700 px-2 py-1 rounded border border-blue-200 underline cursor-pointer"
                       >
                         <FileText size={12} /> {doc.name || `Vehicle Doc ${idx + 1}`}
-                      </a>
+                      </button>
                     ))}
                   </div>
                 ) : (
@@ -725,6 +739,52 @@ function AdminDashboard() {
               >
                 {actionLoading ? "Deleting..." : "Confirm Delete"}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {previewDoc && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-4 py-3 border-b flex items-center justify-between gap-3">
+              <h3 className="text-sm font-bold text-zinc-900 truncate">
+                {previewDoc.name || "Document Preview"}
+              </h3>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={previewDoc.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
+                >
+                  Open <ExternalLink size={12} />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewDoc(null)}
+                  className="p-1 rounded-full hover:bg-zinc-100 text-zinc-700 cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+            <div className="p-4 bg-zinc-100 flex-1 overflow-auto flex items-center justify-center">
+              {previewDoc.url?.toLowerCase().includes(".pdf") ||
+              previewDoc.url?.startsWith("data:application/pdf") ||
+              previewDoc.name?.toLowerCase().endsWith(".pdf") ? (
+                <iframe
+                  src={previewDoc.url}
+                  title={previewDoc.name || "PDF Preview"}
+                  className="w-full h-[70vh] rounded-lg border bg-white"
+                />
+              ) : (
+                <img
+                  src={previewDoc.url}
+                  alt={previewDoc.name || "Document Preview"}
+                  className="max-w-full max-h-[70vh] rounded-lg object-contain bg-white shadow"
+                />
+              )}
             </div>
           </div>
         </div>
