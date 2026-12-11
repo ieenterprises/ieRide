@@ -76,13 +76,39 @@ module.exports.loginUser = asyncHandler(async (req, res) => {
   }
 
   const { email, password } = req.body;
+  const adminEmail = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+  const adminPassword = process.env.ADMIN_PASSWORD;
+  const isEnvAdminLogin =
+    Boolean(adminEmail && adminPassword && !adminPassword.startsWith("<")) &&
+    String(email || "").trim().toLowerCase() === adminEmail &&
+    password === adminPassword;
 
-  const user = await userModel.findOne({ email }).select("+password");
-  if (!user) {
+  let user = await userModel.findOne({ email }).select("+password");
+  if (!user && isEnvAdminLogin) {
+    const hashedPassword = await userModel.hashPassword(adminPassword);
+    user = await userModel.create({
+      fullname: { firstname: "ieRide", lastname: "Admin" },
+      email: adminEmail,
+      password: hashedPassword,
+      phone: "0000000000",
+      emailVerified: true,
+      role: "admin",
+    });
+  } else if (!user) {
     return res.status(404).json({ message: "Invalid email or password" });
   }
 
-  const isMatch = await user.comparePassword(password);
+  let isMatch = await user.comparePassword(password);
+  if (!isMatch && isEnvAdminLogin) {
+    const hashedPassword = await userModel.hashPassword(adminPassword);
+    await userModel.findOneAndUpdate(
+      { _id: user._id },
+      { password: hashedPassword, role: "admin", emailVerified: true }
+    );
+    user.role = "admin";
+    user.emailVerified = true;
+    isMatch = true;
+  }
 
   if (!isMatch) {
     return res.status(404).json({ message: "Invalid email or password" });

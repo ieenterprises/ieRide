@@ -30,7 +30,7 @@ async function ensureAdminAccount() {
 
   try {
     const userModel = require("../models/user.model");
-    const existing = await userModel.findOne({ email: adminEmail });
+    const existing = await userModel.findOne({ email: adminEmail }).select("+password");
     if (!existing) {
       const hashedPassword = await userModel.hashPassword(adminPassword);
       await userModel.create({
@@ -42,11 +42,18 @@ async function ensureAdminAccount() {
         role: "admin",
       });
       console.log(`Seeded admin account: ${adminEmail}`);
-    } else if (existing.role !== "admin" || !existing.emailVerified) {
-      await userModel.findOneAndUpdate(
-        { _id: existing._id },
-        { role: "admin", emailVerified: true }
-      );
+    } else {
+      const updates = {};
+      if (existing.role !== "admin") updates.role = "admin";
+      if (!existing.emailVerified) updates.emailVerified = true;
+      const matches = existing.password ? await existing.comparePassword(adminPassword) : false;
+      if (!matches) {
+        updates.password = await userModel.hashPassword(adminPassword);
+      }
+      if (Object.keys(updates).length > 0) {
+        await userModel.findOneAndUpdate({ _id: existing._id }, updates);
+        console.log(`Synced admin account: ${adminEmail}`);
+      }
     }
   } catch (err) {
     console.warn("Admin seed skipped:", err.message);

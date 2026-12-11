@@ -108,6 +108,13 @@ if (fs.existsSync(frontendDistPath)) {
   });
 }
 
+app.use((err, req, res, _next) => {
+  console.error("Unhandled server error:", err);
+  res.status(err.status || 500).json({
+    message: err.message || "Internal Server Error",
+  });
+});
+
 server.listen(PORT, () => {
   console.log(`ieRide server listening on port ${PORT} (backend: ${getBackendMode()})`);
   ensureAdminAccount();
