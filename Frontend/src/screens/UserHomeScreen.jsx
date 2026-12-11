@@ -444,11 +444,11 @@ function UserHomeScreen() {
         // Retry with standard/network accuracy if high-accuracy GPS times out or is unavailable
         navigator.geolocation.getCurrentPosition(onGeoSuccess, onGeoFinalError, {
           enableHighAccuracy: false,
-          maximumAge: 60000,
+          maximumAge: 0,
           timeout: 10000,
         });
       },
-      { enableHighAccuracy: true, maximumAge: 10000, timeout: 12000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 }
     );
   };
 
@@ -746,26 +746,29 @@ function UserHomeScreen() {
     };
   }, [confirmedRideData]);
 
-  // Watch Rider GPS continuously for accurate pin + stream live location while ride is accepted/ongoing (when riding for self)
+  // Stream live Rider GPS only while a ride is active (when riding for self) so the idle pin never jumps
   useEffect(() => {
     if (!navigator.geolocation) return;
+    if (
+      !confirmedRideData?._id ||
+      confirmedRideData?.bookingFor === "other" ||
+      bookingFor === "other"
+    ) {
+      return;
+    }
+
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
-        const { latitude, longitude } = position.coords;
+        const { latitude, longitude, accuracy } = position.coords;
+        if (accuracy && accuracy > 500) return;
         if (!manualPickupPin) {
           setMapCenter([latitude, longitude]);
         }
-        if (
-          confirmedRideData?._id &&
-          confirmedRideData?.bookingFor !== "other" &&
-          bookingFor !== "other"
-        ) {
-          setPickupCoords([latitude, longitude]);
-          socket.emit("update-location-user", {
-            rideId: confirmedRideData._id,
-            location: { ltd: latitude, lng: longitude },
-          });
-        }
+        setPickupCoords([latitude, longitude]);
+        socket.emit("update-location-user", {
+          rideId: confirmedRideData._id,
+          location: { ltd: latitude, lng: longitude },
+        });
       },
       () => {},
       { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
