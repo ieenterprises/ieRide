@@ -68,7 +68,7 @@ function Sidebar() {
     <>
       {/* Hamburger icon */}
       <div
-        className="fixed top-3 right-3 z-40 rounded-full p-2 cursor-pointer bg-white shadow-md"
+        className="absolute top-3 right-3 z-40 rounded-full p-2 cursor-pointer bg-white shadow-md"
         onClick={() => {
           setShowSidebar(!showSidebar);
         }}
