@@ -26,8 +26,8 @@ function SuspendedAccountScreen({ suspensionInfo, role = "user" }) {
   };
 
   return (
-    <div className="min-h-dvh w-full bg-zinc-50 flex items-center justify-center p-5">
-      <div className="w-full max-w-md bg-white border border-red-200 rounded-2xl shadow-lg p-6 text-center">
+    <div className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-sm flex items-center justify-center p-5">
+      <div className="w-full max-w-md bg-white border border-red-200 rounded-2xl shadow-2xl p-6 text-center">
         <div className="w-14 h-14 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-4">
           <ShieldAlert size={28} />
         </div>

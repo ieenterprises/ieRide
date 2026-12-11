@@ -33,6 +33,8 @@ module.exports.authUser = async (req, res, next) => {
       rides: user.rides,
       socketId: user.socketId,
       emailVerified: Boolean(user.emailVerified),
+      suspended: Boolean(user.suspended),
+      suspensionInfo: user.suspensionInfo || null,
     };
     req.userType = "user";
 
@@ -77,6 +79,8 @@ module.exports.authCaptain = async (req, res, next) => {
       rides: captain.rides,
       socketId: captain.socketId,
       emailVerified: Boolean(captain.emailVerified),
+      suspended: Boolean(captain.suspended),
+      suspensionInfo: captain.suspensionInfo || null,
       vehicle: captain.vehicle,
       status: captain.status,
     };

@@ -1,5 +1,5 @@
-const captainModel = require("../models/captain.model");
 const userModel = require("../models/user.model");
+const captainModel = require("../models/captain.model");
 const rideModel = require("../models/ride.model");
 const mapService = require("./map.service");
 const walletService = require("./wallet.service");
