@@ -6,18 +6,38 @@ const { getBackendMode, getDataDir } = require("./backend-config");
 let pgPool = null;
 let pgSchemaInitialized = false;
 
-function getPgPool() {
-  if (!pgPool) {
+function shouldUsePgSsl(connectionString) {
+  if (process.env.PG_SSL === "false" || process.env.NODE_ENV === "development") {
+    return false;
+  }
+  if (process.env.PG_SSL === "true") {
+    return { rejectUnauthorized: false };
+  }
+  const url = String(connectionString || "");
+  if (!url || url.includes("localhost") || url.includes("127.0.0.1")) {
+    return false;
+  }
+  if (/sslmode=(require|verify-ca|verify-full)/i.test(url)) {
+    return { rejectUnauthorized: false };
+  }
+  try {
+    const parsed = new URL(url);
+    // Render/Docker internal hostnames (e.g. dpg-xxxx-a or postgres) have no dots and do not use SSL
+    if (!parsed.hostname.includes(".")) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  return { rejectUnauthorized: false };
+}
+
+function getPgPool(forceNoSsl = false) {
+  if (!pgPool || forceNoSsl) {
     const { Pool } = require("pg");
     pgPool = new Pool({
       connectionString: process.env.DATABASE_URL,
-      ssl:
-        process.env.PG_SSL === "false" || process.env.NODE_ENV === "development"
-          ? false
-          : process.env.DATABASE_URL?.includes("localhost") ||
-            process.env.DATABASE_URL?.includes("127.0.0.1")
-          ? false
-          : { rejectUnauthorized: false },
+      ssl: forceNoSsl ? false : shouldUsePgSsl(process.env.DATABASE_URL),
     });
   }
   return pgPool;
@@ -25,10 +45,18 @@ function getPgPool() {
 
 async function ensurePgSchema() {
   if (pgSchemaInitialized) return;
-  const pool = getPgPool();
   const schemaPath = path.join(__dirname, "..", "schema.sql");
   const sql = fs.readFileSync(schemaPath, "utf8");
-  await pool.query(sql);
+  try {
+    await getPgPool().query(sql);
+  } catch (err) {
+    if (/does not support SSL/i.test(err?.message || "")) {
+      pgPool = null;
+      await getPgPool(true).query(sql);
+    } else {
+      throw err;
+    }
+  }
   pgSchemaInitialized = true;
 }
 
