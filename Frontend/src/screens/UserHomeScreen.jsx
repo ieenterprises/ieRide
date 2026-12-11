@@ -353,37 +353,65 @@ function UserHomeScreen() {
     setRouteCoords([]);
   };
 
-  // Update Location
+  // Update Location: refine to the most accurate GPS fix available on load/refresh (max 5s) without jumping afterwards
   const updateLocation = () => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        async (position) => {
-          const { latitude, longitude } = position.coords;
-          setMapCenter([latitude, longitude]);
-          try {
-            const res = await axios.get(
-              `${import.meta.env.VITE_SERVER_URL}/map/get-currency?lat=${latitude}&lng=${longitude}`
-            );
-            if (res.data?.currency) {
-              setCurrency(res.data.currency);
-            }
-            setGeoContext({
-              lat: latitude,
-              lng: longitude,
-              countryCode: res.data?.countryCode || "",
-              state: res.data?.state || "",
-              city: res.data?.city || "",
-            });
-          } catch {
-            setGeoContext((prev) => ({ ...prev, lat: latitude, lng: longitude }));
-          }
-        },
-        (error) => {
-          console.error("Error fetching position:", error);
-        },
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
-      );
-    }
+    if (!navigator.geolocation) return;
+    let bestAccuracy = Infinity;
+    let resolvedAny = false;
+    let watchId = null;
+
+    const applyFix = async (position) => {
+      const { latitude, longitude, accuracy } = position.coords;
+      const acc = Number.isFinite(accuracy) ? accuracy : 9999;
+      if (resolvedAny && acc >= bestAccuracy) return;
+      bestAccuracy = acc;
+      resolvedAny = true;
+
+      setMapCenter([latitude, longitude]);
+      try {
+        const res = await axios.get(
+          `${import.meta.env.VITE_SERVER_URL}/map/get-currency?lat=${latitude}&lng=${longitude}`
+        );
+        if (res.data?.currency) {
+          setCurrency(res.data.currency);
+        }
+        setGeoContext({
+          lat: latitude,
+          lng: longitude,
+          countryCode: res.data?.countryCode || "",
+          state: res.data?.state || "",
+          city: res.data?.city || "",
+        });
+      } catch {
+        setGeoContext((prev) => ({ ...prev, lat: latitude, lng: longitude }));
+      }
+
+      if (acc <= 35 && watchId != null) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+      }
+    };
+
+    watchId = navigator.geolocation.watchPosition(
+      applyFix,
+      () => {
+        if (!resolvedAny) {
+          navigator.geolocation.getCurrentPosition(
+            applyFix,
+            (err) => console.error("Error fetching position:", err),
+            { enableHighAccuracy: false, maximumAge: 0, timeout: 10000 }
+          );
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 }
+    );
+
+    setTimeout(() => {
+      if (watchId != null) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+      }
+    }, 5000);
   };
 
   const useCurrentLocationAsPickup = () => {
