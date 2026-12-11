@@ -392,38 +392,62 @@ function UserHomeScreen() {
     }
     setLocatingPickup(true);
     setManualPickupPin(false);
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        const { latitude, longitude } = position.coords;
-        setMapCenter([latitude, longitude]);
-        setPickupCoords([latitude, longitude]);
-        try {
-          const res = await axios.get(
-            `${import.meta.env.VITE_SERVER_URL}/map/reverse-geocode?lat=${latitude}&lng=${longitude}`
-          );
-          setPickupLocation(res.data?.address || `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
-          if (res.data?.currency) {
-            setCurrency(res.data.currency);
-          }
-          setGeoContext({
-            lat: latitude,
-            lng: longitude,
-            countryCode: res.data?.countryCode || "",
-            state: res.data?.state || "",
-            city: res.data?.city || "",
-          });
-          setLocationSuggestion([]);
-        } catch {
-          setPickupLocation(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
-        } finally {
-          setLocatingPickup(false);
+
+    const onGeoSuccess = async (position) => {
+      const { latitude, longitude } = position.coords;
+      setMapCenter([latitude, longitude]);
+      setPickupCoords([latitude, longitude]);
+      try {
+        const res = await axios.get(
+          `${import.meta.env.VITE_SERVER_URL}/map/reverse-geocode?lat=${latitude}&lng=${longitude}`
+        );
+        setPickupLocation(res.data?.address || `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+        if (res.data?.currency) {
+          setCurrency(res.data.currency);
         }
-      },
-      () => {
+        setGeoContext({
+          lat: latitude,
+          lng: longitude,
+          countryCode: res.data?.countryCode || "",
+          state: res.data?.state || "",
+          city: res.data?.city || "",
+        });
+        setLocationSuggestion([]);
+      } catch {
+        setPickupLocation(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+      } finally {
         setLocatingPickup(false);
+      }
+    };
+
+    const onGeoFinalError = (err) => {
+      setLocatingPickup(false);
+      if (err?.code === 1) {
         showAlert("Location Denied", "Please allow location access in your browser to use GPS.", "failure");
+      } else {
+        showAlert(
+          "Location Unavailable",
+          "Could not get a GPS fix right now. You can drag the pin on the map or type your pick-up address.",
+          "failure"
+        );
+      }
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      onGeoSuccess,
+      (err) => {
+        if (err?.code === 1) {
+          onGeoFinalError(err);
+          return;
+        }
+        // Retry with standard/network accuracy if high-accuracy GPS times out or is unavailable
+        navigator.geolocation.getCurrentPosition(onGeoSuccess, onGeoFinalError, {
+          enableHighAccuracy: false,
+          maximumAge: 60000,
+          timeout: 10000,
+        });
       },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 12000 }
     );
   };
 

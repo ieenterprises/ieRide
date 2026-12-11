@@ -664,23 +664,46 @@ function CaptainHomeScreen() {
       return;
     }
     setManualDriverLocation(null);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const { latitude, longitude } = position.coords;
-        setManualDriverLocation(null);
-        setRiderLocation({ ltd: latitude, lng: longitude });
-        if (captain?._id) {
-          socket.emit("update-location-captain", {
-            userId: captain._id,
-            location: { ltd: latitude, lng: longitude },
-          });
-        }
-        showAlert("GPS Updated", "Pin moved to your exact GPS location.", "success");
-      },
-      () => {
+
+    const onSuccess = (position) => {
+      const { latitude, longitude } = position.coords;
+      setManualDriverLocation(null);
+      setRiderLocation({ ltd: latitude, lng: longitude });
+      if (captain?._id) {
+        socket.emit("update-location-captain", {
+          userId: captain._id,
+          location: { ltd: latitude, lng: longitude },
+        });
+      }
+      showAlert("GPS Updated", "Pin moved to your exact GPS location.", "success");
+    };
+
+    const onFinalError = (err) => {
+      if (err?.code === 1) {
         showAlert("Location Denied", "Please allow location access to snap to your GPS position.", "failure");
+      } else {
+        showAlert(
+          "Location Unavailable",
+          "Could not get a GPS fix right now. You can drag your vehicle pin on the map instead.",
+          "failure"
+        );
+      }
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      onSuccess,
+      (err) => {
+        if (err?.code === 1) {
+          onFinalError(err);
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(onSuccess, onFinalError, {
+          enableHighAccuracy: false,
+          maximumAge: 60000,
+          timeout: 10000,
+        });
       },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 12000 }
     );
   };
 
