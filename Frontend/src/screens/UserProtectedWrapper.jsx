@@ -29,13 +29,13 @@ function UserProtectedWrapper({ children }) {
       })
       .then((response) => {
         if (response.status === 200) {
-          const user = response.data.user;
-          setUser(user);
+          const userData = response.data.user;
+          setUser(userData);
           localStorage.setItem(
             "userData",
-            JSON.stringify({ type: "user", data: user })
+            JSON.stringify({ type: "user", data: userData })
           );
-          setIsVerified(user.emailVerified);
+          setIsVerified(Boolean(userData?.emailVerified));
         }
       })
       .catch(() => {

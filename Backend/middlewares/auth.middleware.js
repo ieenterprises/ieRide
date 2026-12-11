@@ -32,7 +32,7 @@ module.exports.authUser = async (req, res, next) => {
       phone: user.phone,
       rides: user.rides,
       socketId: user.socketId,
-      emailVerified: user.emailVerified || false,
+      emailVerified: Boolean(user.emailVerified),
     };
     req.userType = "user";
 
@@ -76,7 +76,7 @@ module.exports.authCaptain = async (req, res, next) => {
       phone: captain.phone,
       rides: captain.rides,
       socketId: captain.socketId,
-      emailVerified: captain.emailVerified,
+      emailVerified: Boolean(captain.emailVerified),
       vehicle: captain.vehicle,
       status: captain.status,
     };
