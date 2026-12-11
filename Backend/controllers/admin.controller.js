@@ -90,6 +90,8 @@ async function getAdminOverview(req, res) {
         idNumber: u.idNumber || "",
         idDocument: u.idDocument || null,
         kycStatus: u.kycStatus || "unverified",
+        suspended: Boolean(u.suspended),
+        suspensionInfo: u.suspensionInfo || null,
         tripsCount: uRides.length,
         completedTrips: uCompleted.length,
         totalSpent,
@@ -129,6 +131,8 @@ async function getAdminOverview(req, res) {
         idDocument: c.idDocument || null,
         vehicleDocuments: Array.isArray(c.vehicleDocuments) ? c.vehicleDocuments : [],
         kycStatus: c.kycStatus || "unverified",
+        suspended: Boolean(c.suspended),
+        suspensionInfo: c.suspensionInfo || null,
         ratingAvg: Number(c.ratingAvg ?? 5),
         ratingCount: Number(c.ratingCount ?? 0),
         walletBalance: Number(c.walletBalance ?? 0),
@@ -187,8 +191,84 @@ async function verifyKyc(req, res) {
   }
 }
 
+async function suspendAccount(req, res) {
+  const { accountType, accountId, suspended, message, contactEmail, contactPhone } = req.body;
+  if (!["user", "captain"].includes(accountType) || !accountId) {
+    return res.status(400).json({ message: "Valid accountType and accountId are required" });
+  }
+  const shouldSuspend = Boolean(suspended);
+  if (shouldSuspend && (!message?.trim() || !contactEmail?.trim() || !contactPhone?.trim())) {
+    return res.status(400).json({
+      message: "Suspension message, contact email, and contact phone number are required",
+    });
+  }
+  try {
+    const model = accountType === "captain" ? captainModel : userModel;
+    const target = await model.findOne({ _id: accountId });
+    if (!target) {
+      return res.status(404).json({ message: "Account not found" });
+    }
+    if (shouldSuspend && isAdminAccount(target)) {
+      return res.status(400).json({ message: "Admin account cannot be suspended" });
+    }
+    const suspensionInfo = shouldSuspend
+      ? {
+          message: message.trim(),
+          contactEmail: contactEmail.trim(),
+          contactPhone: contactPhone.trim(),
+          suspendedAt: new Date().toISOString(),
+        }
+      : null;
+
+    await model.findOneAndUpdate(
+      { _id: accountId },
+      { suspended: shouldSuspend, suspensionInfo }
+    );
+
+    return res.status(200).json({
+      message: shouldSuspend ? "Account suspended" : "Account unsuspended",
+      suspended: shouldSuspend,
+      suspensionInfo,
+    });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+}
+
+async function deleteAccount(req, res) {
+  const accountType = req.body?.accountType || req.query?.accountType;
+  const accountId = req.body?.accountId || req.query?.accountId;
+  if (!["user", "captain"].includes(accountType) || !accountId) {
+    return res.status(400).json({ message: "Valid accountType and accountId are required" });
+  }
+  try {
+    const model = accountType === "captain" ? captainModel : userModel;
+    const target = await model.findOne({ _id: accountId });
+    if (!target) {
+      return res.status(404).json({ message: "Account not found" });
+    }
+    if (isAdminAccount(target)) {
+      return res.status(400).json({ message: "Admin account cannot be deleted" });
+    }
+
+    if (accountType === "captain") {
+      await rideModel.deleteMany({ captain: accountId });
+      await walletTransactionModel.deleteMany({ captain: accountId });
+    } else {
+      await rideModel.deleteMany({ user: accountId });
+    }
+    await model.deleteMany({ _id: accountId });
+
+    return res.status(200).json({ message: "Account and all associated records deleted" });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+}
+
 module.exports = {
   authAdmin,
   getAdminOverview,
   verifyKyc,
+  suspendAccount,
+  deleteAccount,
 };

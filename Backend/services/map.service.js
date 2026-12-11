@@ -513,7 +513,7 @@ module.exports.getCaptainsInTheRadius = async (ltd, lng, radius, vehicleType) =>
         Array.isArray(coords) &&
         coords.length === 2 &&
         (coords[0] !== 0 || coords[1] !== 0);
-      return hasRealCoords && Boolean(c.socketId) && !getDebtStatus(c).blocked;
+      return hasRealCoords && Boolean(c.socketId) && !c.suspended && !getDebtStatus(c).blocked;
     });
   } catch (error) {
     throw new Error("Error in getting captain in radius: " + error.message);

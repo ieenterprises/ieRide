@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS users (
   id_number TEXT DEFAULT '',
   id_document JSONB,
   kyc_status TEXT NOT NULL DEFAULT 'unverified',
+  suspended BOOLEAN NOT NULL DEFAULT FALSE,
+  suspension_info JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -26,6 +28,8 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS id_type TEXT DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS id_number TEXT DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS id_document JSONB;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_status TEXT NOT NULL DEFAULT 'unverified';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS suspension_info JSONB;
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
 
@@ -54,6 +58,8 @@ CREATE TABLE IF NOT EXISTS captains (
   id_document JSONB,
   vehicle_documents JSONB NOT NULL DEFAULT '[]'::jsonb,
   kyc_status TEXT NOT NULL DEFAULT 'unverified',
+  suspended BOOLEAN NOT NULL DEFAULT FALSE,
+  suspension_info JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -70,6 +76,8 @@ ALTER TABLE captains ADD COLUMN IF NOT EXISTS id_number TEXT DEFAULT '';
 ALTER TABLE captains ADD COLUMN IF NOT EXISTS id_document JSONB;
 ALTER TABLE captains ADD COLUMN IF NOT EXISTS vehicle_documents JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE captains ADD COLUMN IF NOT EXISTS kyc_status TEXT NOT NULL DEFAULT 'unverified';
+ALTER TABLE captains ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE captains ADD COLUMN IF NOT EXISTS suspension_info JSONB;
 
 CREATE INDEX IF NOT EXISTS idx_captains_email ON captains (email);
 CREATE INDEX IF NOT EXISTS idx_captains_status ON captains (status);

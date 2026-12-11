@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useUser } from "../contexts/UserContext";
 import VerifyEmail from "../components/VerifyEmail";
+import SuspendedAccountScreen from "../components/SuspendedAccountScreen";
 import Loading from "./Loading";
 
 function UserProtectedWrapper({ children }) {
@@ -48,6 +49,15 @@ function UserProtectedWrapper({ children }) {
   }, [token]);
 
   if (loading) return <Loading />;
+
+  if (user?.suspended) {
+    return (
+      <SuspendedAccountScreen
+        suspensionInfo={user.suspensionInfo}
+        role={"user"}
+      />
+    );
+  }
 
   if (isVerified === false) {
     return <VerifyEmail user={user} role={"user"} />;

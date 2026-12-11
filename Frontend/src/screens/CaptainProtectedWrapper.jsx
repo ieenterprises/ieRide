@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useCaptain } from "../contexts/CaptainContext";
 import VerifyEmail from "../components/VerifyEmail";
+import SuspendedAccountScreen from "../components/SuspendedAccountScreen";
 import Loading from "./Loading";
 
 function CaptainProtectedWrapper({ children }) {
@@ -46,6 +47,15 @@ function CaptainProtectedWrapper({ children }) {
   }, [token]);
 
   if (loading) return <Loading />;
+
+  if (captain?.suspended) {
+    return (
+      <SuspendedAccountScreen
+        suspensionInfo={captain.suspensionInfo}
+        role={"captain"}
+      />
+    );
+  }
 
   if (isVerified === false) {
     return <VerifyEmail user={captain} role={"captain"} />;

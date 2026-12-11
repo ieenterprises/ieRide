@@ -3,11 +3,14 @@ import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import {
   ArrowLeft,
+  Ban,
   CheckCircle2,
   ExternalLink,
   FileText,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
+  Trash2,
   TrendingUp,
   Users,
   Car,
@@ -24,6 +27,12 @@ function AdminDashboard() {
   const [tab, setTab] = useState("overview");
   const [search, setSearch] = useState("");
   const [expandedId, setExpandedId] = useState(null);
+  const [suspendTarget, setSuspendTarget] = useState(null);
+  const [suspendMessage, setSuspendMessage] = useState("");
+  const [suspendEmail, setSuspendEmail] = useState("");
+  const [suspendPhone, setSuspendPhone] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [actionLoading, setActionLoading] = useState(false);
 
   const fetchOverview = async () => {
     try {
@@ -57,12 +66,83 @@ function AdminDashboard() {
     }
   };
 
+  const openSuspendModal = (accountType, id, name) => {
+    setSuspendTarget({ accountType, id, name });
+    setSuspendMessage("");
+    setSuspendEmail("");
+    setSuspendPhone("");
+  };
+
+  const handleSuspendSubmit = async (e) => {
+    e.preventDefault();
+    if (!suspendTarget) return;
+    if (!suspendMessage.trim() || !suspendEmail.trim() || !suspendPhone.trim()) {
+      alert("Please provide a suspension message, contact email, and contact phone number.");
+      return;
+    }
+    try {
+      setActionLoading(true);
+      await axios.post(
+        `${import.meta.env.VITE_SERVER_URL}/admin/suspend-account`,
+        {
+          accountType: suspendTarget.accountType,
+          accountId: suspendTarget.id,
+          suspended: true,
+          message: suspendMessage.trim(),
+          contactEmail: suspendEmail.trim(),
+          contactPhone: suspendPhone.trim(),
+        },
+        { headers: { token } }
+      );
+      setSuspendTarget(null);
+      fetchOverview();
+    } catch (err) {
+      alert(err.response?.data?.message || "Could not suspend account");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleUnsuspend = async (accountType, accountId) => {
+    try {
+      setActionLoading(true);
+      await axios.post(
+        `${import.meta.env.VITE_SERVER_URL}/admin/suspend-account`,
+        { accountType, accountId, suspended: false },
+        { headers: { token } }
+      );
+      fetchOverview();
+    } catch (err) {
+      alert(err.response?.data?.message || "Could not unsuspend account");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget) return;
+    try {
+      setActionLoading(true);
+      await axios.delete(`${import.meta.env.VITE_SERVER_URL}/admin/delete-account`, {
+        data: { accountType: deleteTarget.accountType, accountId: deleteTarget.id },
+        headers: { token },
+      });
+      setDeleteTarget(null);
+      fetchOverview();
+    } catch (err) {
+      alert(err.response?.data?.message || "Could not delete account");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const q = search.trim().toLowerCase();
   const filteredUsers = (data?.users || []).filter((u) => {
     if (!q) return true;
     return (
       `${u.fullname?.firstname || ""} ${u.fullname?.lastname || ""}`.toLowerCase().includes(q) ||
       (u.email || "").toLowerCase().includes(q) ||
+      (u.phone || "").toLowerCase().includes(q) ||
       (u.idNumber || "").toLowerCase().includes(q)
     );
   });
@@ -71,6 +151,7 @@ function AdminDashboard() {
     return (
       `${d.fullname?.firstname || ""} ${d.fullname?.lastname || ""}`.toLowerCase().includes(q) ||
       (d.email || "").toLowerCase().includes(q) ||
+      (d.phone || "").toLowerCase().includes(q) ||
       (d.vehicle?.number || "").toLowerCase().includes(q) ||
       (d.idNumber || "").toLowerCase().includes(q)
     );
@@ -223,19 +304,26 @@ function AdminDashboard() {
                     <p className="text-[11px] text-zinc-500 truncate">{u.email} · {u.phone || "No phone"}</p>
                   </div>
                 </div>
-                <span
-                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
-                    u.kycStatus === "verified"
-                      ? "bg-emerald-100 text-emerald-800"
-                      : u.kycStatus === "pending"
-                      ? "bg-amber-100 text-amber-800"
-                      : u.kycStatus === "rejected"
-                      ? "bg-red-100 text-red-700"
-                      : "bg-zinc-100 text-zinc-600"
-                  }`}
-                >
-                  {u.kycStatus}
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {u.suspended && (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                      suspended
+                    </span>
+                  )}
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                      u.kycStatus === "verified"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : u.kycStatus === "pending"
+                        ? "bg-amber-100 text-amber-800"
+                        : u.kycStatus === "rejected"
+                        ? "bg-red-100 text-red-700"
+                        : "bg-zinc-100 text-zinc-600"
+                    }`}
+                  >
+                    {u.kycStatus}
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2 text-xs bg-zinc-50 p-2 rounded-lg">
@@ -268,7 +356,7 @@ function AdminDashboard() {
                 ) : (
                   <span className="text-[11px] text-zinc-400">No ID document uploaded</span>
                 )}
-                <div className="flex gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     onClick={() => handleKycDecision("user", u._id, "verified")}
@@ -282,6 +370,42 @@ function AdminDashboard() {
                     className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-600 text-white text-[11px] font-semibold"
                   >
                     <XCircle size={12} /> Reject
+                  </button>
+                  {u.suspended ? (
+                    <button
+                      type="button"
+                      onClick={() => handleUnsuspend("user", u._id)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-600 text-white text-[11px] font-semibold"
+                    >
+                      <ShieldCheck size={12} /> Unsuspend
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSuspendModal(
+                          "user",
+                          u._id,
+                          `${u.fullname?.firstname || ""} ${u.fullname?.lastname || ""}`.trim() || u.email
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-600 text-white text-[11px] font-semibold"
+                    >
+                      <Ban size={12} /> Suspend
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeleteTarget({
+                        accountType: "user",
+                        id: u._id,
+                        name: `${u.fullname?.firstname || ""} ${u.fullname?.lastname || ""}`.trim() || u.email,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-900 text-white text-[11px] font-semibold"
+                  >
+                    <Trash2 size={12} /> Delete
                   </button>
                 </div>
               </div>
@@ -330,23 +454,30 @@ function AdminDashboard() {
                       {d.fullname?.firstname} {d.fullname?.lastname} · ★ {d.ratingAvg.toFixed(1)}
                     </p>
                     <p className="text-[11px] text-zinc-500 truncate">
-                      {d.email} · {d.vehicle?.color} {d.vehicle?.type} ({d.vehicle?.number})
+                      {d.email} · {d.phone || "No phone"} · {d.vehicle?.color} {d.vehicle?.type} ({d.vehicle?.number})
                     </p>
                   </div>
                 </div>
-                <span
-                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
-                    d.kycStatus === "verified"
-                      ? "bg-emerald-100 text-emerald-800"
-                      : d.kycStatus === "pending"
-                      ? "bg-amber-100 text-amber-800"
-                      : d.kycStatus === "rejected"
-                      ? "bg-red-100 text-red-700"
-                      : "bg-zinc-100 text-zinc-600"
-                  }`}
-                >
-                  {d.kycStatus}
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {d.suspended && (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                      suspended
+                    </span>
+                  )}
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                      d.kycStatus === "verified"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : d.kycStatus === "pending"
+                        ? "bg-amber-100 text-amber-800"
+                        : d.kycStatus === "rejected"
+                        ? "bg-red-100 text-red-700"
+                        : "bg-zinc-100 text-zinc-600"
+                    }`}
+                  >
+                    {d.kycStatus}
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2 text-xs bg-zinc-50 p-2 rounded-lg">
@@ -420,7 +551,7 @@ function AdminDashboard() {
                 ) : (
                   <span />
                 )}
-                <div className="flex gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     onClick={() => handleKycDecision("captain", d._id, "verified")}
@@ -434,6 +565,42 @@ function AdminDashboard() {
                     className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-600 text-white text-[11px] font-semibold"
                   >
                     <XCircle size={12} /> Reject
+                  </button>
+                  {d.suspended ? (
+                    <button
+                      type="button"
+                      onClick={() => handleUnsuspend("captain", d._id)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-600 text-white text-[11px] font-semibold"
+                    >
+                      <ShieldCheck size={12} /> Unsuspend
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSuspendModal(
+                          "captain",
+                          d._id,
+                          `${d.fullname?.firstname || ""} ${d.fullname?.lastname || ""}`.trim() || d.email
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-600 text-white text-[11px] font-semibold"
+                    >
+                      <Ban size={12} /> Suspend
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeleteTarget({
+                        accountType: "captain",
+                        id: d._id,
+                        name: `${d.fullname?.firstname || ""} ${d.fullname?.lastname || ""}`.trim() || d.email,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-900 text-white text-[11px] font-semibold"
+                  >
+                    <Trash2 size={12} /> Delete
                   </button>
                 </div>
               </div>
@@ -456,6 +623,112 @@ function AdminDashboard() {
           ))
         )}
       </div>
+
+      {suspendTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-xl p-5 space-y-4">
+            <div>
+              <h2 className="text-base font-bold text-zinc-900">
+                Suspend {suspendTarget.accountType === "captain" ? "Driver" : "User"} Account
+              </h2>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                Account: <strong>{suspendTarget.name}</strong>
+              </p>
+            </div>
+            <form onSubmit={handleSuspendSubmit} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Suspension Message
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={suspendMessage}
+                  onChange={(e) => setSuspendMessage(e.target.value)}
+                  placeholder="Explain why this account is suspended and what they need to do..."
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-zinc-300 outline-none focus:border-zinc-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Contact Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={suspendEmail}
+                  onChange={(e) => setSuspendEmail(e.target.value)}
+                  placeholder="e.g. support@ieride.com"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-zinc-300 outline-none focus:border-zinc-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Contact Phone Number
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={suspendPhone}
+                  onChange={(e) => setSuspendPhone(e.target.value)}
+                  placeholder="e.g. +234 800 000 0000"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-zinc-300 outline-none focus:border-zinc-900"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={actionLoading}
+                  onClick={() => setSuspendTarget(null)}
+                  className="px-3 py-1.5 rounded-lg border text-xs font-semibold text-zinc-700 hover:bg-zinc-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={actionLoading}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold disabled:opacity-60"
+                >
+                  {actionLoading ? "Suspending..." : "Confirm Suspend"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-2xl shadow-xl p-5 space-y-4">
+            <div>
+              <h2 className="text-base font-bold text-red-700">
+                Permanently Delete {deleteTarget.accountType === "captain" ? "Driver" : "User"}?
+              </h2>
+              <p className="text-xs text-zinc-600 mt-1">
+                This will completely erase <strong>{deleteTarget.name}</strong> and all their database records (rides and wallet transactions). They will need to sign up again.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={() => setDeleteTarget(null)}
+                className="px-3 py-1.5 rounded-lg border text-xs font-semibold text-zinc-700 hover:bg-zinc-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={handleDeleteConfirm}
+                className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-60"
+              >
+                {actionLoading ? "Deleting..." : "Confirm Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

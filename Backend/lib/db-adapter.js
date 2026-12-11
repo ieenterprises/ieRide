@@ -147,6 +147,8 @@ function rowToDoc(collection, row) {
         idNumber: row.id_number || "",
         idDocument: row.id_document || null,
         kycStatus: row.kyc_status || "unverified",
+        suspended: Boolean(row.suspended),
+        suspensionInfo: row.suspension_info || null,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       };
@@ -175,6 +177,8 @@ function rowToDoc(collection, row) {
         idDocument: row.id_document || null,
         vehicleDocuments: Array.isArray(row.vehicle_documents) ? row.vehicle_documents : [],
         kycStatus: row.kyc_status || "unverified",
+        suspended: Boolean(row.suspended),
+        suspensionInfo: row.suspension_info || null,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       };
@@ -386,7 +390,7 @@ async function pgUpdateById(collection, id, updated) {
   const now = new Date();
   if (collection === "users") {
     await pool.query(
-      `UPDATE users SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, email_verified=$8, rides=$9, role=$10, profile_image=$11, id_type=$12, id_number=$13, id_document=$14, kyc_status=$15, updated_at=$16 WHERE id=$1`,
+      `UPDATE users SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, email_verified=$8, rides=$9, role=$10, profile_image=$11, id_type=$12, id_number=$13, id_document=$14, kyc_status=$15, suspended=$16, suspension_info=$17, updated_at=$18 WHERE id=$1`,
       [
         id,
         updated.fullname?.firstname || "",
@@ -403,12 +407,14 @@ async function pgUpdateById(collection, id, updated) {
         updated.idNumber || "",
         updated.idDocument ? JSON.stringify(updated.idDocument) : null,
         updated.kycStatus || "unverified",
+        Boolean(updated.suspended),
+        updated.suspensionInfo ? JSON.stringify(updated.suspensionInfo) : null,
         now,
       ]
     );
   } else if (collection === "captains") {
     await pool.query(
-      `UPDATE captains SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, rides=$8, status=$9, vehicle=$10, location=$11, email_verified=$12, wallet_balance=$13, wallet_currency=$14, debt_limit=$15, rating_avg=$16, rating_count=$17, role=$18, profile_image=$19, id_type=$20, id_number=$21, id_document=$22, vehicle_documents=$23, kyc_status=$24, updated_at=$25 WHERE id=$1`,
+      `UPDATE captains SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, rides=$8, status=$9, vehicle=$10, location=$11, email_verified=$12, wallet_balance=$13, wallet_currency=$14, debt_limit=$15, rating_avg=$16, rating_count=$17, role=$18, profile_image=$19, id_type=$20, id_number=$21, id_document=$22, vehicle_documents=$23, kyc_status=$24, suspended=$25, suspension_info=$26, updated_at=$27 WHERE id=$1`,
       [
         id,
         updated.fullname?.firstname || "",
@@ -434,6 +440,8 @@ async function pgUpdateById(collection, id, updated) {
         updated.idDocument ? JSON.stringify(updated.idDocument) : null,
         JSON.stringify(updated.vehicleDocuments || []),
         updated.kycStatus || "unverified",
+        Boolean(updated.suspended),
+        updated.suspensionInfo ? JSON.stringify(updated.suspensionInfo) : null,
         now,
       ]
     );
@@ -658,6 +666,32 @@ function createAdapterModel(collection, options = {}) {
     },
     async findByIdAndUpdate(id, update) {
       return model.findOneAndUpdate({ _id: id }, update);
+    },
+    async deleteMany(query = {}) {
+      const all = await storeGetAll(collection);
+      const toDelete = all.filter((r) => matchesQuery(r, query));
+      if (toDelete.length === 0) return { deletedCount: 0 };
+      const mode = getBackendMode();
+      const ids = toDelete.map((r) => String(r._id));
+      if (mode === "postgres") {
+        await ensurePgSchema();
+        const pool = getPgPool();
+        await pool.query(`DELETE FROM ${pgTableName(collection)} WHERE id = ANY($1::text[])`, [ids]);
+      } else if (mode === "firebase") {
+        const { getFirestore } = require("./firebase-admin");
+        const db = getFirestore();
+        await Promise.all(ids.map((id) => db.collection(collection).doc(id).delete()));
+      } else {
+        const remaining = all.filter((r) => !ids.includes(String(r._id)));
+        writeLocalCollection(collection, remaining);
+      }
+      return { deletedCount: ids.length };
+    },
+    async deleteOne(query = {}) {
+      const all = await storeGetAll(collection);
+      const match = all.find((r) => matchesQuery(r, query));
+      if (!match) return { deletedCount: 0 };
+      return model.deleteMany({ _id: match._id });
     },
     ...statics,
   };

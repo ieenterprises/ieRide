@@ -86,6 +86,11 @@ module.exports.createRide = async ({
     throw new Error("All fields are required");
   }
 
+  const userData = await userModel.findOne({ _id: user });
+  if (userData?.suspended) {
+    throw new Error("Your account is suspended. Please contact support.");
+  }
+
   try {
     const { fare, distanceTime, currency } = await getFare(pickup, destination);
     const finalFare =
@@ -124,6 +129,9 @@ module.exports.confirmRide = async ({ rideId, captain }) => {
   }
 
   const captainData = await captainModel.findOne({ _id: captain._id });
+  if (captainData?.suspended) {
+    throw new Error("Your driver account is suspended. Please contact support.");
+  }
   const debtStatus = walletService.getDebtStatus(captainData);
   if (debtStatus.blocked) {
     throw new Error(
