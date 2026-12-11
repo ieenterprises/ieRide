@@ -129,12 +129,17 @@ module.exports.getReverseGeocode = async (ltd, lng) => {
     const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${ltd},${lng}&key=${apiKey}`;
     const response = await axios.get(url);
     if (response.data.status === "OK" && response.data.results[0]) {
-      const result = response.data.results[0];
+      const results = response.data.results;
+      const result =
+        results.find((r) => !r.types?.includes("plus_code")) || results[0];
       const countryComp = result.address_components?.find((c) =>
         c.types?.includes("country")
       );
+      const cleanAddress = (result.formatted_address || "")
+        .replace(/^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4},?\s*/i, "")
+        .trim();
       return {
-        address: result.formatted_address,
+        address: cleanAddress || result.formatted_address,
         countryCode: countryComp?.short_name?.toUpperCase() || "",
       };
     }

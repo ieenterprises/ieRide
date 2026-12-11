@@ -46,6 +46,18 @@ function VerifyEmail({ user, role }) {
         }
         return "Send Verification Email";
     };
+    const handleGoBack = () => {
+        if (role === "captain") {
+            localStorage.removeItem("captain_token");
+            localStorage.removeItem("captain_userData");
+            navigation("/captain/login", { replace: true });
+        } else {
+            localStorage.removeItem("token");
+            localStorage.removeItem("userData");
+            navigation("/login", { replace: true });
+        }
+    };
+
     return (
         <div className="w-full h-dvh flex flex-col text-center p-4 pt-6 gap-24">
             <Alert
@@ -59,7 +71,7 @@ function VerifyEmail({ user, role }) {
                 <ArrowLeft
                     strokeWidth={3}
                     className="mt-[5px] cursor-pointer"
-                    onClick={() => navigation(-1)}
+                    onClick={handleGoBack}
                 />
                 <Heading title={"Go Back"} />
             </div>
