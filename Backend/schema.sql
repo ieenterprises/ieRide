@@ -10,9 +10,22 @@ CREATE TABLE IF NOT EXISTS users (
   socket_id TEXT,
   email_verified BOOLEAN NOT NULL DEFAULT FALSE,
   rides JSONB NOT NULL DEFAULT '[]'::jsonb,
+  role TEXT NOT NULL DEFAULT 'user',
+  profile_image TEXT DEFAULT '',
+  id_type TEXT DEFAULT '',
+  id_number TEXT DEFAULT '',
+  id_document JSONB,
+  kyc_status TEXT NOT NULL DEFAULT 'unverified',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_image TEXT DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS id_type TEXT DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS id_number TEXT DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS id_document JSONB;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_status TEXT NOT NULL DEFAULT 'unverified';
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
 
@@ -34,6 +47,13 @@ CREATE TABLE IF NOT EXISTS captains (
   debt_limit NUMERIC,
   rating_avg NUMERIC NOT NULL DEFAULT 5,
   rating_count INTEGER NOT NULL DEFAULT 0,
+  role TEXT NOT NULL DEFAULT 'captain',
+  profile_image TEXT DEFAULT '',
+  id_type TEXT DEFAULT '',
+  id_number TEXT DEFAULT '',
+  id_document JSONB,
+  vehicle_documents JSONB NOT NULL DEFAULT '[]'::jsonb,
+  kyc_status TEXT NOT NULL DEFAULT 'unverified',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -43,6 +63,13 @@ ALTER TABLE captains ADD COLUMN IF NOT EXISTS wallet_currency TEXT NOT NULL DEFA
 ALTER TABLE captains ADD COLUMN IF NOT EXISTS debt_limit NUMERIC;
 ALTER TABLE captains ADD COLUMN IF NOT EXISTS rating_avg NUMERIC NOT NULL DEFAULT 5;
 ALTER TABLE captains ADD COLUMN IF NOT EXISTS rating_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE captains ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'captain';
+ALTER TABLE captains ADD COLUMN IF NOT EXISTS profile_image TEXT DEFAULT '';
+ALTER TABLE captains ADD COLUMN IF NOT EXISTS id_type TEXT DEFAULT '';
+ALTER TABLE captains ADD COLUMN IF NOT EXISTS id_number TEXT DEFAULT '';
+ALTER TABLE captains ADD COLUMN IF NOT EXISTS id_document JSONB;
+ALTER TABLE captains ADD COLUMN IF NOT EXISTS vehicle_documents JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE captains ADD COLUMN IF NOT EXISTS kyc_status TEXT NOT NULL DEFAULT 'unverified';
 
 CREATE INDEX IF NOT EXISTS idx_captains_email ON captains (email);
 CREATE INDEX IF NOT EXISTS idx_captains_status ON captains (status);

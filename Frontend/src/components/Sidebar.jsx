@@ -1,11 +1,20 @@
 import { useEffect, useState } from "react";
-
-import { ChevronRight, CircleUserRound, Download, History, KeyRound, Menu, X } from "lucide-react";
+import {
+  ChevronRight,
+  CircleUserRound,
+  Download,
+  History,
+  KeyRound,
+  LayoutDashboard,
+  Menu,
+  X,
+} from "lucide-react";
 import Button from "./Button";
 import DownloadAppModal from "./DownloadAppModal";
 import axios from "axios";
 import { Link, useNavigate } from "react-router-dom";
 import Console from "../utils/console";
+import { resolveAssetUrl } from "../utils/fileUpload";
 
 function Sidebar() {
   const isCaptain = window.location.pathname.startsWith("/captain");
@@ -27,7 +36,7 @@ function Sidebar() {
   const logout = async () => {
     try {
       await axios.get(
-        `${import.meta.env.VITE_SERVER_URL}/${newUser.type}/logout`,
+        `${import.meta.env.VITE_SERVER_URL}/${newUser?.type}/logout`,
         {
           headers: {
             token: token,
@@ -37,25 +46,29 @@ function Sidebar() {
 
       localStorage.removeItem(tokenKey);
       localStorage.removeItem(userDataKey);
-      if (isCaptain) {
-        localStorage.removeItem("captain_messages");
-        localStorage.removeItem("captain_rideDetails");
-        localStorage.removeItem("captain_showPanel");
-        localStorage.removeItem("captain_showBtn");
-      } else {
-        localStorage.removeItem("messages");
-        localStorage.removeItem("rideDetails");
-        localStorage.removeItem("panelDetails");
-      }
+      localStorage.removeItem("messages");
+      localStorage.removeItem("rideDetails");
+      localStorage.removeItem("panelDetails");
+      localStorage.removeItem("showPanel");
+      localStorage.removeItem("showBtn");
+      localStorage.removeItem("captain_messages");
+      localStorage.removeItem("captain_rideDetails");
+      localStorage.removeItem("captain_showPanel");
+      localStorage.removeItem("captain_showBtn");
       navigate("/");
     } catch (error) {
-      Console.log("Error getting logged out", error);
+      Console.log("Error getting while logging out", error);
     }
   };
+
+  const isAdmin = Boolean(newUser?.data?.isAdmin);
+  const profileImgUrl = resolveAssetUrl(newUser?.data?.profileImage);
+
   return (
     <>
+      {/* Hamburger icon */}
       <div
-        className="m-3 mt-4 absolute right-0 top-0 z-50 cursor-pointer bg-white p-1 rounded"
+        className="fixed top-3 right-3 z-40 rounded-full p-2 cursor-pointer bg-white shadow-md"
         onClick={() => {
           setShowSidebar(!showSidebar);
         }}
@@ -63,22 +76,28 @@ function Sidebar() {
         {showSidebar ? <X /> : <Menu />}
       </div>
 
-      {/* Sidebar Component */}
+      {/* Sidebar */}
       <div
-        className={`${showSidebar ? " left-0 " : " -left-[100%] "
-          } z-40 duration-300 absolute w-full h-dvh bottom-0 bg-white p-4 pt-5 flex flex-col justify-between`}
+        className={`${
+          showSidebar ? " left-0 " : " -left-[100%] "
+        } z-40 transition-all duration-300 flex flex-col justify-between p-4 pb-10 w-full h-dvh bg-white absolute top-0`}
       >
-        <div className="select-none">
-          <h1 className="relative text-2xl font-semibold ">Profile</h1>
+        <div className="overflow-y-auto">
+          <h1 className="font-semibold text-lg">Profile</h1>
 
-          <div className="leading-3 mt-8 mb-4">
-            <div className="my-2 rounded-full w-24 h-24 bg-blue-400 mx-auto flex items-center justify-center">
-              <h1 className="text-5xl text-white">
-                {newUser?.data?.fullname?.firstname[0]}
-                {newUser?.data?.fullname?.lastname[0]}
-              </h1>
+          <div className="mt-4">
+            <div className="my-2 select-none rounded-full w-16 h-16 bg-blue-400 mx-auto flex items-center justify-center overflow-hidden">
+              {profileImgUrl ? (
+                <img src={profileImgUrl} alt="Profile" className="w-full h-full object-cover" />
+              ) : (
+                <h1 className="text-2xl text-white">
+                  {newUser?.data?.fullname?.firstname[0]}
+                  {newUser?.data?.fullname?.lastname[0]}
+                </h1>
+              )}
             </div>
-            <h1 className=" text-center font-semibold text-2xl">
+
+            <h1 className="text-center font-semibold text-xl">
               {newUser?.data?.fullname?.firstname}{" "}
               {newUser?.data?.fullname?.lastname}
             </h1>
@@ -123,29 +142,48 @@ function Sidebar() {
             </div>
           </Link>
 
-          <button
-            type="button"
-            onClick={() => {
-              setShowSidebar(false);
-              setDownloadModalOpen(true);
-            }}
-            className="w-full flex items-center justify-between py-4 cursor-pointer hover:bg-zinc-100 rounded-xl px-3 text-left"
-          >
-            <div className="flex gap-3">
-              <Download /> <h1>Download App</h1>
-            </div>
-            <div>
-              <ChevronRight />
-            </div>
-          </button>
+          {isAdmin && (
+            <>
+              <Link
+                to="/admin/dashboard"
+                className="flex items-center justify-between py-4 cursor-pointer hover:bg-zinc-100 rounded-xl px-3"
+              >
+                <div className="flex gap-3">
+                  <LayoutDashboard /> <h1>Admin Dashboard</h1>
+                </div>
+                <div>
+                  <ChevronRight />
+                </div>
+              </Link>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSidebar(false);
+                  setDownloadModalOpen(true);
+                }}
+                className="w-full flex items-center justify-between py-4 cursor-pointer hover:bg-zinc-100 rounded-xl px-3 text-left"
+              >
+                <div className="flex gap-3">
+                  <Download /> <h1>Download App (All Platforms)</h1>
+                </div>
+                <div>
+                  <ChevronRight />
+                </div>
+              </button>
+            </>
+          )}
         </div>
 
         <Button title={"Logout"} classes={"bg-red-600"} fun={logout} />
       </div>
-      <DownloadAppModal
-        open={downloadModalOpen}
-        onClose={() => setDownloadModalOpen(false)}
-      />
+      {isAdmin && (
+        <DownloadAppModal
+          open={downloadModalOpen}
+          onClose={() => setDownloadModalOpen(false)}
+          mobileOnly={false}
+        />
+      )}
     </>
   );
 }

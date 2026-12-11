@@ -24,9 +24,11 @@ const captainRoutes = require("./routes/captain.routes");
 const mapsRoutes = require("./routes/maps.routes");
 const rideRoutes = require("./routes/ride.routes");
 const mailRoutes = require("./routes/mail.routes");
+const adminRoutes = require("./routes/admin.routes");
 const keepServerRunning = require("./services/active.service");
 const dbStream = require("./services/logging.service");
-const { getBackendMode } = require("./lib/backend-config");
+const { getBackendMode, getUploadDir } = require("./lib/backend-config");
+const { ensureUploadDir } = require("./lib/storage");
 require("./config/db");
 const PORT = process.env.PORT || 3000;
 
@@ -46,8 +48,11 @@ app.use(
   })
 );
 app.use(cookieParser());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "25mb" }));
+app.use(express.urlencoded({ extended: true, limit: "25mb" }));
+
+ensureUploadDir();
+app.use("/uploads", express.static(getUploadDir()));
 
 if (process.env.ENVIRONMENT == "production" && process.env.SERVER_URL) {
   keepServerRunning();
@@ -87,6 +92,7 @@ app.use("/captain", captainRoutes);
 app.use("/map", mapsRoutes);
 app.use("/ride", rideRoutes);
 app.use("/mail", mailRoutes);
+app.use("/admin", adminRoutes);
 
 // Serve built React frontend when running inside the unified Docker/Render container
 const frontendDistPath = path.join(__dirname, "..", "Frontend", "dist");

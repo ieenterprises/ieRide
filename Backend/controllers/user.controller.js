@@ -3,6 +3,7 @@ const userModel = require("../models/user.model");
 const userService = require("../services/user.service");
 const { validationResult } = require("express-validator");
 const blacklistTokenModel = require("../models/blacklistToken.model");
+const { isAdminAccount, saveBase64Upload } = require("../lib/admin");
 const jwt = require("jsonwebtoken");
 
 module.exports.registerUser = asyncHandler(async (req, res) => {
@@ -104,12 +105,20 @@ module.exports.loginUser = asyncHandler(async (req, res) => {
       rides: user.rides,
       socketId: user.socketId,
       emailVerified: user.emailVerified,
+      profileImage: user.profileImage || "",
+      idType: user.idType || "",
+      idNumber: user.idNumber || "",
+      idDocument: user.idDocument || null,
+      kycStatus: user.kycStatus || "unverified",
+      isAdmin: isAdminAccount(user),
     },
   });
 });
 
 module.exports.userProfile = asyncHandler(async (req, res) => {
-  res.status(200).json({ user: req.user });
+  const userObj = typeof req.user.toObject === "function" ? req.user.toObject() : { ...req.user };
+  userObj.isAdmin = isAdminAccount(userObj);
+  res.status(200).json({ user: userObj });
 });
 
 module.exports.updateUserProfile = asyncHandler(async (req, res) => {
@@ -118,20 +127,47 @@ module.exports.updateUserProfile = asyncHandler(async (req, res) => {
     return res.status(400).json(errors.array());
   }
 
-  const { fullname,  phone } = req.body;
+  const { fullname, phone, idType, idNumber, profileImageUpload, idDocumentUpload } = req.body;
+  const updateFields = {
+    fullname,
+    phone,
+  };
+
+  if (idType !== undefined) updateFields.idType = idType;
+  if (idNumber !== undefined) updateFields.idNumber = idNumber;
+
+  if (profileImageUpload?.dataUrl) {
+    const savedPic = await saveBase64Upload(profileImageUpload);
+    if (savedPic) updateFields.profileImage = savedPic.url;
+  }
+
+  if (idDocumentUpload?.dataUrl) {
+    const savedDoc = await saveBase64Upload(idDocumentUpload);
+    if (savedDoc) {
+      updateFields.idDocument = savedDoc;
+      if (req.user.kycStatus !== "verified") {
+        updateFields.kycStatus = "pending";
+      }
+    }
+  } else if (idNumber && req.user.idDocument && req.user.kycStatus === "unverified") {
+    updateFields.kycStatus = "pending";
+  }
 
   const updatedUserData = await userModel.findOneAndUpdate(
     { _id: req.user._id },
-    {
-      fullname: fullname,
-      phone,
-    },
+    updateFields,
     { new: true }
   );
 
+  const userObj =
+    typeof updatedUserData?.toObject === "function"
+      ? updatedUserData.toObject()
+      : { ...updatedUserData };
+  userObj.isAdmin = isAdminAccount(userObj);
+
   res
     .status(200)
-    .json({ message: "Profile updated successfully", user: updatedUserData });
+    .json({ message: "Profile updated successfully", user: userObj });
 });
 
 module.exports.logoutUser = asyncHandler(async (req, res) => {

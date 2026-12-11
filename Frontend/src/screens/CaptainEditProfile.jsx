@@ -4,13 +4,22 @@ import { useNavigate } from "react-router-dom";
 import { Button, Heading, Input } from "../components";
 import axios from "axios";
 import { useCaptain } from "../contexts/CaptainContext";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Camera, FileText, Files, ShieldCheck, X } from "lucide-react";
 import Console from "../utils/console";
+import { fileToUploadPayload, resolveAssetUrl } from "../utils/fileUpload";
 
 function CaptainEditProfile() {
   const token = localStorage.getItem("captain_token");
   const [responseError, setResponseError] = useState("");
   const [loading, setLoading] = useState(false);
+  const { captain, setCaptain } = useCaptain();
+
+  const [profilePicUpload, setProfilePicUpload] = useState(null);
+  const [idDocUpload, setIdDocUpload] = useState(null);
+  const [vehicleDocsUpload, setVehicleDocsUpload] = useState([]);
+  const [existingVehicleDocs, setExistingVehicleDocs] = useState(
+    () => (Array.isArray(captain?.vehicleDocuments) ? captain.vehicleDocuments : [])
+  );
 
   const {
     handleSubmit,
@@ -18,9 +27,26 @@ function CaptainEditProfile() {
     formState: { errors },
   } = useForm();
 
-  const { captain } = useCaptain();
-
   const navigation = useNavigate();
+
+  const handleProfilePicChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setProfilePicUpload(await fileToUploadPayload(file));
+  };
+
+  const handleIdDocChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIdDocUpload(await fileToUploadPayload(file));
+  };
+
+  const handleVehicleDocsChange = async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    const payloads = await Promise.all(files.map(fileToUploadPayload));
+    setVehicleDocsUpload((prev) => [...prev, ...payloads]);
+  };
 
   const updateUserProfile = async (data) => {
     const captainData = {
@@ -29,12 +55,18 @@ function CaptainEditProfile() {
         lastname: data.lastname,
       },
       phone: data.phone,
+      idType: data.idType || "",
+      idNumber: data.idNumber || "",
       vehicle: {
         color: data.color,
         number: data.number,
         capacity: data.capacity,
         type: data.type.toLowerCase(),
       },
+      existingVehicleDocuments: existingVehicleDocs,
+      ...(profilePicUpload ? { profileImageUpload: profilePicUpload } : {}),
+      ...(idDocUpload ? { idDocumentUpload: idDocUpload } : {}),
+      ...(vehicleDocsUpload.length > 0 ? { vehicleDocumentsUpload: vehicleDocsUpload } : {}),
     };
     Console.log(captainData);
     try {
@@ -48,40 +80,102 @@ function CaptainEditProfile() {
           },
         }
       );
+      if (response.data?.user) {
+        setCaptain(response.data.user);
+        localStorage.setItem(
+          "captain_userData",
+          JSON.stringify({ type: "captain", data: response.data.user })
+        );
+      }
       Console.log(response);
       navigation("/captain/home");
     } catch (error) {
-      setResponseError(error.response.data[0].msg);
+      setResponseError(
+        error.response?.data?.[0]?.msg ||
+          error.response?.data?.message ||
+          "Failed to update profile"
+      );
       Console.log(error.response);
-      Console.log(error);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    setTimeout(() => {
+    const t = setTimeout(() => {
       setResponseError("");
     }, 5000);
+    return () => clearTimeout(t);
   }, [responseError]);
+
+  const avatarPreview =
+    profilePicUpload?.dataUrl || resolveAssetUrl(captain?.profileImage);
+  const kycStatus = captain?.kycStatus || "unverified";
+
   return (
-    <div className="w-full h-dvh flex flex-col justify-between p-4 pt-6">
-      <div className="overflow-auto">
-        <div className="flex gap-3">
-          <ArrowLeft
-            strokeWidth={3}
-            className="mt-[5px] cursor-pointer"
-            onClick={() => navigation(-1)}
-          />
-          <Heading title={"Edit Profile"} />
+    <div className="w-full h-dvh flex flex-col justify-between p-4 pt-6 overflow-y-auto">
+      <div>
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex gap-3">
+            <ArrowLeft
+              strokeWidth={3}
+              className="mt-[5px] cursor-pointer"
+              onClick={() => navigation(-1)}
+            />
+            <Heading title={"Edit Profile"} />
+          </div>
+          <span
+            className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full ${
+              kycStatus === "verified"
+                ? "bg-emerald-100 text-emerald-800"
+                : kycStatus === "pending"
+                ? "bg-amber-100 text-amber-800"
+                : "bg-zinc-100 text-zinc-600"
+            }`}
+          >
+            <ShieldCheck size={13} />
+            {kycStatus === "verified"
+              ? "Verified"
+              : kycStatus === "pending"
+              ? "Pending Review"
+              : "Unverified"}
+          </span>
         </div>
+
+        {/* Profile Picture Upload */}
+        <div className="flex items-center gap-4 my-3 p-3 bg-zinc-50 rounded-xl border border-zinc-200">
+          <div className="relative w-16 h-16 rounded-full bg-blue-500 text-white flex items-center justify-center overflow-hidden shrink-0">
+            {avatarPreview ? (
+              <img src={avatarPreview} alt="Driver Profile" className="w-full h-full object-cover" />
+            ) : (
+              <span className="text-xl font-bold">
+                {captain?.fullname?.firstname?.[0]}
+                {captain?.fullname?.lastname?.[0]}
+              </span>
+            )}
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-zinc-900">Driver Profile Picture</p>
+            <label className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold bg-black text-white px-3 py-1.5 rounded-lg cursor-pointer hover:bg-zinc-800">
+              <Camera size={14} />
+              Upload Photo
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleProfilePicChange}
+                className="hidden"
+              />
+            </label>
+          </div>
+        </div>
+
         <Input
           label={"Email"}
           type={"email"}
           name={"email"}
           register={register}
           error={errors.email}
-          defaultValue={captain.email}
+          defaultValue={captain?.email}
           disabled={true}
         />
         <form onSubmit={handleSubmit(updateUserProfile)}>
@@ -91,7 +185,7 @@ function CaptainEditProfile() {
             name={"phone"}
             register={register}
             error={errors.phone}
-            defaultValue={captain.phone}
+            defaultValue={captain?.phone}
           />
           <div className="flex gap-4 -mb-2">
             <Input
@@ -99,14 +193,14 @@ function CaptainEditProfile() {
               name={"firstname"}
               register={register}
               error={errors.firstname}
-              defaultValue={captain.fullname.firstname}
+              defaultValue={captain?.fullname?.firstname}
             />
             <Input
               label={"Last name"}
               name={"lastname"}
               register={register}
               error={errors.lastname}
-              defaultValue={captain.fullname.lastname}
+              defaultValue={captain?.fullname?.lastname}
             />
           </div>
           <div className="flex gap-4 -my-2">
@@ -115,7 +209,7 @@ function CaptainEditProfile() {
               name={"color"}
               register={register}
               error={errors.color}
-              defaultValue={captain.vehicle.color}
+              defaultValue={captain?.vehicle?.color}
             />
             <Input
               label={"Vehicle capacity"}
@@ -123,7 +217,7 @@ function CaptainEditProfile() {
               name={"capacity"}
               register={register}
               error={errors.capacity}
-              defaultValue={captain.vehicle.capacity}
+              defaultValue={captain?.vehicle?.capacity}
             />
           </div>
           <Input
@@ -131,7 +225,7 @@ function CaptainEditProfile() {
             name={"number"}
             register={register}
             error={errors.number}
-            defaultValue={captain.vehicle.number}
+            defaultValue={captain?.vehicle?.number}
           />
           <Input
             label={"Vehicle type"}
@@ -140,8 +234,133 @@ function CaptainEditProfile() {
             name={"type"}
             register={register}
             error={errors.type}
-            defaultValue={captain.vehicle.type}
+            defaultValue={captain?.vehicle?.type}
           />
+
+          {/* Driver Identity & Multi-Document Vehicle Verification */}
+          <div className="mt-4 pt-3 border-t space-y-3">
+            <h3 className="text-sm font-bold text-zinc-900">
+              Driver & Vehicle Verification
+            </h3>
+            <div>
+              <label className="font-semibold text-sm block mb-1">
+                Identification Type
+              </label>
+              <select
+                {...register("idType")}
+                defaultValue={captain?.idType || "Driver's License"}
+                className="w-full bg-zinc-100 px-4 py-3 rounded-lg outline-none text-sm"
+              >
+                <option value="Driver's License">Driver&apos;s License</option>
+                <option value="National ID / NIN">National ID / NIN</option>
+                <option value="International Passport">International Passport</option>
+                <option value="Voter's Card / State ID">Voter&apos;s Card / State ID</option>
+              </select>
+            </div>
+            <Input
+              label={"Identification Number"}
+              name={"idNumber"}
+              placeholder={"Enter your valid ID number"}
+              register={register}
+              error={errors.idNumber}
+              defaultValue={captain?.idNumber || ""}
+            />
+
+            {/* Upload 1: Valid Identification */}
+            <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl">
+              <p className="text-xs font-semibold text-zinc-800 mb-1.5">
+                1. Valid Identification Document (Image or PDF)
+              </p>
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold bg-zinc-900 text-white px-3 py-1.5 rounded-lg cursor-pointer hover:bg-zinc-700">
+                <FileText size={14} />
+                {idDocUpload ? idDocUpload.name : "Upload Valid ID"}
+                <input
+                  type="file"
+                  accept="image/*,application/pdf"
+                  onChange={handleIdDocChange}
+                  className="hidden"
+                />
+              </label>
+              {captain?.idDocument?.url && !idDocUpload && (
+                <a
+                  href={resolveAssetUrl(captain.idDocument.url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block mt-2 text-xs text-blue-600 underline truncate"
+                >
+                  Uploaded: {captain.idDocument.name || "View ID Document"}
+                </a>
+              )}
+            </div>
+
+            {/* Upload 2: Multi-Document Vehicle Papers */}
+            <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl">
+              <p className="text-xs font-semibold text-zinc-800 mb-1">
+                2. Vehicle Papers / Documents (Multiple Files Allowed)
+              </p>
+              <p className="text-[11px] text-zinc-500 mb-2">
+                Upload Vehicle License, Insurance, Roadworthiness, Hackney Permit, etc.
+              </p>
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold bg-zinc-900 text-white px-3 py-1.5 rounded-lg cursor-pointer hover:bg-zinc-700">
+                <Files size={14} />
+                Add Vehicle Documents
+                <input
+                  type="file"
+                  multiple
+                  accept="image/*,application/pdf"
+                  onChange={handleVehicleDocsChange}
+                  className="hidden"
+                />
+              </label>
+
+              {(existingVehicleDocs.length > 0 || vehicleDocsUpload.length > 0) && (
+                <div className="mt-2 space-y-1">
+                  {existingVehicleDocs.map((doc, idx) => (
+                    <div
+                      key={`existing-${idx}`}
+                      className="flex items-center justify-between text-xs bg-white px-2.5 py-1.5 rounded border"
+                    >
+                      <a
+                        href={resolveAssetUrl(doc.url)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-blue-600 underline truncate mr-2"
+                      >
+                        {doc.name || `Vehicle Document ${idx + 1}`}
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExistingVehicleDocs((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="text-red-600 hover:text-red-800"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  ))}
+                  {vehicleDocsUpload.map((doc, idx) => (
+                    <div
+                      key={`pending-${idx}`}
+                      className="flex items-center justify-between text-xs bg-blue-50 px-2.5 py-1.5 rounded border border-blue-200"
+                    >
+                      <span className="truncate mr-2 text-blue-900">{doc.name} (new)</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setVehicleDocsUpload((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="text-red-600 hover:text-red-800"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
           {responseError && (
             <p className="text-sm text-center mb-4 text-red-500">
               {responseError}
@@ -151,7 +370,7 @@ function CaptainEditProfile() {
             title={"Update Profile"}
             loading={loading}
             type="submit"
-            classes={"mt-4"}
+            classes={"mt-4 mb-6"}
           />
         </form>
       </div>

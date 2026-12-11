@@ -4,6 +4,7 @@ const captainService = require("../services/captain.service");
 const { validationResult } = require("express-validator");
 const blacklistTokenModel = require("../models/blacklistToken.model");
 const walletService = require("../services/wallet.service");
+const { isAdminAccount, saveBase64Upload } = require("../lib/admin");
 const jwt = require("jsonwebtoken");
 
 module.exports.registerCaptain = asyncHandler(async (req, res) => {
@@ -94,11 +95,17 @@ module.exports.loginCaptain = asyncHandler(async (req, res) => {
 
   const token = captain.generateAuthToken();
   res.cookie("token", token);
-  res.json({ message: "Logged in successfully", token, captain });
+  const captainObj = typeof captain.toObject === "function" ? captain.toObject() : { ...captain };
+  delete captainObj.password;
+  captainObj.isAdmin = isAdminAccount(captainObj);
+  res.json({ message: "Logged in successfully", token, captain: captainObj });
 });
 
 module.exports.captainProfile = asyncHandler(async (req, res) => {
-  res.status(200).json({ captain: req.captain });
+  const captainObj =
+    typeof req.captain.toObject === "function" ? req.captain.toObject() : { ...req.captain };
+  captainObj.isAdmin = isAdminAccount(captainObj);
+  res.status(200).json({ captain: captainObj });
 });
 
 module.exports.updateCaptainProfile = asyncHandler(async (req, res) => {
@@ -109,15 +116,60 @@ module.exports.updateCaptainProfile = asyncHandler(async (req, res) => {
   }
 
   const { captainData } = req.body;
+  const updateFields = { ...(captainData || {}) };
+
+  if (captainData?.profileImageUpload?.dataUrl) {
+    const savedPic = await saveBase64Upload(captainData.profileImageUpload);
+    if (savedPic) updateFields.profileImage = savedPic.url;
+  }
+  delete updateFields.profileImageUpload;
+
+  if (captainData?.idDocumentUpload?.dataUrl) {
+    const savedId = await saveBase64Upload(captainData.idDocumentUpload);
+    if (savedId) updateFields.idDocument = savedId;
+  }
+  delete updateFields.idDocumentUpload;
+
+  if (Array.isArray(captainData?.vehicleDocumentsUpload) && captainData.vehicleDocumentsUpload.length > 0) {
+    const existingDocs = Array.isArray(captainData.existingVehicleDocuments)
+      ? captainData.existingVehicleDocuments
+      : Array.isArray(req.captain.vehicleDocuments)
+      ? req.captain.vehicleDocuments
+      : [];
+    const uploadedDocs = [];
+    for (const fileItem of captainData.vehicleDocumentsUpload) {
+      const savedDoc = await saveBase64Upload(fileItem);
+      if (savedDoc) uploadedDocs.push(savedDoc);
+    }
+    updateFields.vehicleDocuments = [...existingDocs, ...uploadedDocs];
+  } else if (Array.isArray(captainData?.existingVehicleDocuments)) {
+    updateFields.vehicleDocuments = captainData.existingVehicleDocuments;
+  }
+  delete updateFields.vehicleDocumentsUpload;
+  delete updateFields.existingVehicleDocuments;
+
+  if (
+    (updateFields.idDocument || req.captain.idDocument || updateFields.vehicleDocuments?.length) &&
+    req.captain.kycStatus !== "verified"
+  ) {
+    updateFields.kycStatus = "pending";
+  }
+
   const updatedCaptainData = await captainModel.findOneAndUpdate(
     { email: req.captain.email },
-    captainData,
+    updateFields,
     { new: true }
   );
 
+  const captainObj =
+    typeof updatedCaptainData?.toObject === "function"
+      ? updatedCaptainData.toObject()
+      : { ...updatedCaptainData };
+  captainObj.isAdmin = isAdminAccount(captainObj);
+
   res.status(200).json({
     message: "Profile updated successfully",
-    user: updatedCaptainData,
+    user: captainObj,
   });
 });
 

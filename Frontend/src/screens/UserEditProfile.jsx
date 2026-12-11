@@ -4,15 +4,18 @@ import { useNavigate } from "react-router-dom";
 import { Button, Heading, Input } from "../components";
 import axios from "axios";
 import { useUser } from "../contexts/UserContext";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Camera, FileText, ShieldCheck } from "lucide-react";
 import Console from "../utils/console";
 import { useAlert } from "../hooks/useAlert";
 import { Alert } from "../components";
+import { fileToUploadPayload, resolveAssetUrl } from "../utils/fileUpload";
 
 function UserEditProfile() {
   const token = localStorage.getItem("token");
   const [responseError, setResponseError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [profilePicUpload, setProfilePicUpload] = useState(null);
+  const [idDocUpload, setIdDocUpload] = useState(null);
   const { alert, showAlert, hideAlert } = useAlert();
 
   const {
@@ -21,9 +24,22 @@ function UserEditProfile() {
     formState: { errors },
   } = useForm();
 
-  const { user } = useUser();
-
+  const { user, setUser } = useUser();
   const navigation = useNavigate();
+
+  const handleProfilePicChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const payload = await fileToUploadPayload(file);
+    setProfilePicUpload(payload);
+  };
+
+  const handleIdDocChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const payload = await fileToUploadPayload(file);
+    setIdDocUpload(payload);
+  };
 
   const updateUserProfile = async (data) => {
     const userData = {
@@ -32,6 +48,10 @@ function UserEditProfile() {
         lastname: data.lastname,
       },
       phone: data.phone,
+      idType: data.idType || "",
+      idNumber: data.idNumber || "",
+      ...(profilePicUpload ? { profileImageUpload: profilePicUpload } : {}),
+      ...(idDocUpload ? { idDocumentUpload: idDocUpload } : {}),
     };
     Console.log(userData);
     try {
@@ -45,15 +65,24 @@ function UserEditProfile() {
           },
         }
       );
-      Console.log(response);
-      showAlert('Edit Successful', 'Your profile details has been successfully updated', 'success');
+      if (response.data?.user) {
+        setUser(response.data.user);
+        localStorage.setItem(
+          "userData",
+          JSON.stringify({ type: "user", data: response.data.user })
+        );
+      }
+      showAlert("Edit Successful", "Your profile & verification details have been updated", "success");
 
       setTimeout(() => {
         navigation("/home");
-      }, 5000)
+      }, 2000);
     } catch (error) {
-      showAlert('Some Error occured', error.response.data[0].msg, 'failure');
-
+      const msg =
+        error.response?.data?.[0]?.msg ||
+        error.response?.data?.message ||
+        "Failed to update profile";
+      showAlert("Some Error occured", msg, "failure");
       Console.log(error.response);
     } finally {
       setLoading(false);
@@ -61,12 +90,18 @@ function UserEditProfile() {
   };
 
   useEffect(() => {
-    setTimeout(() => {
+    const t = setTimeout(() => {
       setResponseError("");
     }, 5000);
+    return () => clearTimeout(t);
   }, [responseError]);
+
+  const avatarPreview =
+    profilePicUpload?.dataUrl || resolveAssetUrl(user?.profileImage);
+  const kycStatus = user?.kycStatus || "unverified";
+
   return (
-    <div className="w-full h-dvh flex flex-col justify-between p-4 pt-6">
+    <div className="w-full h-dvh flex flex-col justify-between p-4 pt-6 overflow-y-auto">
       <Alert
         heading={alert.heading}
         text={alert.text}
@@ -75,21 +110,67 @@ function UserEditProfile() {
         type={alert.type}
       />
       <div>
-        <div className="flex gap-3">
-          <ArrowLeft
-            strokeWidth={3}
-            className="mt-[5px] cursor-pointer"
-            onClick={() => navigation(-1)}
-          />
-          <Heading title={"Edit Profile"} />
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex gap-3">
+            <ArrowLeft
+              strokeWidth={3}
+              className="mt-[5px] cursor-pointer"
+              onClick={() => navigation(-1)}
+            />
+            <Heading title={"Edit Profile"} />
+          </div>
+          <span
+            className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full ${
+              kycStatus === "verified"
+                ? "bg-emerald-100 text-emerald-800"
+                : kycStatus === "pending"
+                ? "bg-amber-100 text-amber-800"
+                : "bg-zinc-100 text-zinc-600"
+            }`}
+          >
+            <ShieldCheck size={13} />
+            {kycStatus === "verified"
+              ? "Verified"
+              : kycStatus === "pending"
+              ? "Pending Review"
+              : "Unverified"}
+          </span>
         </div>
+
+        {/* Profile Picture Upload */}
+        <div className="flex items-center gap-4 my-3 p-3 bg-zinc-50 rounded-xl border border-zinc-200">
+          <div className="relative w-16 h-16 rounded-full bg-blue-500 text-white flex items-center justify-center overflow-hidden shrink-0">
+            {avatarPreview ? (
+              <img src={avatarPreview} alt="Profile" className="w-full h-full object-cover" />
+            ) : (
+              <span className="text-xl font-bold">
+                {user?.fullname?.firstname?.[0]}
+                {user?.fullname?.lastname?.[0]}
+              </span>
+            )}
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-zinc-900">Profile Picture</p>
+            <label className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold bg-black text-white px-3 py-1.5 rounded-lg cursor-pointer hover:bg-zinc-800">
+              <Camera size={14} />
+              Upload Photo
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleProfilePicChange}
+                className="hidden"
+              />
+            </label>
+          </div>
+        </div>
+
         <Input
           label={"Email"}
           type={"email"}
           name={"email"}
           register={register}
           error={errors.email}
-          defaultValue={user.email}
+          defaultValue={user?.email}
           disabled={true}
         />
         <form onSubmit={handleSubmit(updateUserProfile)}>
@@ -98,14 +179,14 @@ function UserEditProfile() {
             name={"firstname"}
             register={register}
             error={errors.firstname}
-            defaultValue={user.fullname.firstname}
+            defaultValue={user?.fullname?.firstname}
           />
           <Input
             label={"Last name"}
             name={"lastname"}
             register={register}
             error={errors.lastname}
-            defaultValue={user.fullname.lastname}
+            defaultValue={user?.fullname?.lastname}
           />
           <Input
             label={"Phone Number"}
@@ -113,8 +194,64 @@ function UserEditProfile() {
             name={"phone"}
             register={register}
             error={errors.phone}
-            defaultValue={user.phone}
+            defaultValue={user?.phone}
           />
+
+          {/* Identity Verification */}
+          <div className="mt-4 pt-3 border-t space-y-2">
+            <h3 className="text-sm font-bold text-zinc-900">
+              Identity Verification (Country ID)
+            </h3>
+            <div className="my-2">
+              <label className="font-semibold text-sm block mb-1">
+                Identification Type
+              </label>
+              <select
+                {...register("idType")}
+                defaultValue={user?.idType || "National ID / NIN"}
+                className="w-full bg-zinc-100 px-4 py-3 rounded-lg outline-none text-sm"
+              >
+                <option value="National ID / NIN">National ID / NIN</option>
+                <option value="International Passport">International Passport</option>
+                <option value="Driver's License">Driver&apos;s License</option>
+                <option value="Voter's Card / State ID">Voter&apos;s Card / State ID</option>
+              </select>
+            </div>
+            <Input
+              label={"Identification Number"}
+              name={"idNumber"}
+              placeholder={"Enter your valid ID number"}
+              register={register}
+              error={errors.idNumber}
+              defaultValue={user?.idNumber || ""}
+            />
+            <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl">
+              <p className="text-xs font-semibold text-zinc-800 mb-1.5">
+                Upload Valid Identification Document (Image or PDF)
+              </p>
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold bg-zinc-900 text-white px-3 py-1.5 rounded-lg cursor-pointer hover:bg-zinc-700">
+                <FileText size={14} />
+                {idDocUpload ? idDocUpload.name : "Choose ID Document"}
+                <input
+                  type="file"
+                  accept="image/*,application/pdf"
+                  onChange={handleIdDocChange}
+                  className="hidden"
+                />
+              </label>
+              {user?.idDocument?.url && !idDocUpload && (
+                <a
+                  href={resolveAssetUrl(user.idDocument.url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block mt-2 text-xs text-blue-600 underline truncate"
+                >
+                  Uploaded: {user.idDocument.name || "View ID Document"}
+                </a>
+              )}
+            </div>
+          </div>
+
           {responseError && (
             <p className="text-sm text-center mb-4 text-red-500">
               {responseError}
@@ -124,7 +261,7 @@ function UserEditProfile() {
             title={"Update Profile"}
             loading={loading}
             type="submit"
-            classes={"mt-4"}
+            classes={"mt-4 mb-6"}
           />
         </form>
       </div>

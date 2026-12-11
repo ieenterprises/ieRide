@@ -113,6 +113,12 @@ function rowToDoc(collection, row) {
         socketId: row.socket_id,
         emailVerified: Boolean(row.email_verified),
         rides: Array.isArray(row.rides) ? row.rides : [],
+        role: row.role || "user",
+        profileImage: row.profile_image || "",
+        idType: row.id_type || "",
+        idNumber: row.id_number || "",
+        idDocument: row.id_document || null,
+        kycStatus: row.kyc_status || "unverified",
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       };
@@ -134,6 +140,13 @@ function rowToDoc(collection, row) {
         debtLimit: row.debt_limit != null ? Number(row.debt_limit) : undefined,
         ratingAvg: row.rating_avg != null ? Number(row.rating_avg) : 5,
         ratingCount: row.rating_count != null ? Number(row.rating_count) : 0,
+        role: row.role || "captain",
+        profileImage: row.profile_image || "",
+        idType: row.id_type || "",
+        idNumber: row.id_number || "",
+        idDocument: row.id_document || null,
+        vehicleDocuments: Array.isArray(row.vehicle_documents) ? row.vehicle_documents : [],
+        kycStatus: row.kyc_status || "unverified",
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       };
@@ -211,8 +224,8 @@ async function pgInsert(collection, doc) {
 
   if (collection === "users") {
     await pool.query(
-      `INSERT INTO users (id, firstname, lastname, email, password, phone, socket_id, email_verified, rides, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      `INSERT INTO users (id, firstname, lastname, email, password, phone, socket_id, email_verified, rides, role, profile_image, id_type, id_number, id_document, kyc_status, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
       [
         id,
         full.fullname?.firstname || "",
@@ -223,14 +236,20 @@ async function pgInsert(collection, doc) {
         full.socketId || null,
         Boolean(full.emailVerified),
         JSON.stringify(full.rides || []),
+        full.role || "user",
+        full.profileImage || "",
+        full.idType || "",
+        full.idNumber || "",
+        full.idDocument ? JSON.stringify(full.idDocument) : null,
+        full.kycStatus || "unverified",
         full.createdAt,
         full.updatedAt,
       ]
     );
   } else if (collection === "captains") {
     await pool.query(
-      `INSERT INTO captains (id, firstname, lastname, email, password, phone, socket_id, rides, status, vehicle, location, email_verified, wallet_balance, wallet_currency, debt_limit, rating_avg, rating_count, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+      `INSERT INTO captains (id, firstname, lastname, email, password, phone, socket_id, rides, status, vehicle, location, email_verified, wallet_balance, wallet_currency, debt_limit, rating_avg, rating_count, role, profile_image, id_type, id_number, id_document, vehicle_documents, kyc_status, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
       [
         id,
         full.fullname?.firstname || "",
@@ -249,6 +268,13 @@ async function pgInsert(collection, doc) {
         full.debtLimit != null ? Number(full.debtLimit) : null,
         Number(full.ratingAvg ?? 5),
         Number(full.ratingCount ?? 0),
+        full.role || "captain",
+        full.profileImage || "",
+        full.idType || "",
+        full.idNumber || "",
+        full.idDocument ? JSON.stringify(full.idDocument) : null,
+        JSON.stringify(full.vehicleDocuments || []),
+        full.kycStatus || "unverified",
         full.createdAt,
         full.updatedAt,
       ]
@@ -332,7 +358,7 @@ async function pgUpdateById(collection, id, updated) {
   const now = new Date();
   if (collection === "users") {
     await pool.query(
-      `UPDATE users SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, email_verified=$8, rides=$9, updated_at=$10 WHERE id=$1`,
+      `UPDATE users SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, email_verified=$8, rides=$9, role=$10, profile_image=$11, id_type=$12, id_number=$13, id_document=$14, kyc_status=$15, updated_at=$16 WHERE id=$1`,
       [
         id,
         updated.fullname?.firstname || "",
@@ -343,12 +369,18 @@ async function pgUpdateById(collection, id, updated) {
         updated.socketId || null,
         Boolean(updated.emailVerified),
         JSON.stringify(updated.rides || []),
+        updated.role || "user",
+        updated.profileImage || "",
+        updated.idType || "",
+        updated.idNumber || "",
+        updated.idDocument ? JSON.stringify(updated.idDocument) : null,
+        updated.kycStatus || "unverified",
         now,
       ]
     );
   } else if (collection === "captains") {
     await pool.query(
-      `UPDATE captains SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, rides=$8, status=$9, vehicle=$10, location=$11, email_verified=$12, wallet_balance=$13, wallet_currency=$14, debt_limit=$15, rating_avg=$16, rating_count=$17, updated_at=$18 WHERE id=$1`,
+      `UPDATE captains SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, rides=$8, status=$9, vehicle=$10, location=$11, email_verified=$12, wallet_balance=$13, wallet_currency=$14, debt_limit=$15, rating_avg=$16, rating_count=$17, role=$18, profile_image=$19, id_type=$20, id_number=$21, id_document=$22, vehicle_documents=$23, kyc_status=$24, updated_at=$25 WHERE id=$1`,
       [
         id,
         updated.fullname?.firstname || "",
@@ -367,6 +399,13 @@ async function pgUpdateById(collection, id, updated) {
         updated.debtLimit != null ? Number(updated.debtLimit) : null,
         Number(updated.ratingAvg ?? 5),
         Number(updated.ratingCount ?? 0),
+        updated.role || "captain",
+        updated.profileImage || "",
+        updated.idType || "",
+        updated.idNumber || "",
+        updated.idDocument ? JSON.stringify(updated.idDocument) : null,
+        JSON.stringify(updated.vehicleDocuments || []),
+        updated.kycStatus || "unverified",
         now,
       ]
     );

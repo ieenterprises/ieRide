@@ -37,11 +37,4 @@ router.get('/reverse-geocode',
     mapController.reverseGeocode
 )
 
-router.get('/config', (req, res) => {
-    const key = process.env.GOOGLE_MAPS_API || '';
-    res.status(200).json({
-        googleMapsApiKey: key && !key.startsWith('<') ? key : '',
-    });
-});
-
 module.exports = router;

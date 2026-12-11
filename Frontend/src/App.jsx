@@ -21,6 +21,7 @@ import {
 import { logger } from "./utils/logger";
 import { BusinessLogo } from "./components/BusinessLogo";
 import DownloadAppModal from "./components/DownloadAppModal";
+import AdminDashboard from "./screens/AdminDashboard";
 import { SocketDataContext } from "./contexts/SocketContext";
 import { useEffect, useContext, useState } from "react";
 import { Download } from "lucide-react";
@@ -136,6 +137,7 @@ function App() {
             <Route path="/:userType/verify-email/" element={<VerifyEmail />} />
             <Route path="/:userType/forgot-password/" element={<ForgotPassword />} />
             <Route path="/:userType/reset-password/" element={<ResetPassword />} />
+            <Route path="/admin/dashboard" element={<AdminDashboard />} />
 
             <Route path="*" element={<Error />} />
           </Routes>
@@ -175,6 +177,7 @@ function App() {
       <DownloadAppModal
         open={downloadModalOpen}
         onClose={() => setDownloadModalOpen(false)}
+        mobileOnly={true}
       />
     </div>
   );

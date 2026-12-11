@@ -1,0 +1,463 @@
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import axios from "axios";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ExternalLink,
+  FileText,
+  RefreshCw,
+  ShieldAlert,
+  TrendingUp,
+  Users,
+  Car,
+  XCircle,
+} from "lucide-react";
+import { resolveAssetUrl } from "../utils/fileUpload";
+
+function AdminDashboard() {
+  const navigate = useNavigate();
+  const token = localStorage.getItem("token") || localStorage.getItem("captain_token");
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState("overview");
+  const [search, setSearch] = useState("");
+  const [expandedId, setExpandedId] = useState(null);
+
+  const fetchOverview = async () => {
+    try {
+      setLoading(true);
+      setError("");
+      const res = await axios.get(`${import.meta.env.VITE_SERVER_URL}/admin/overview`, {
+        headers: { token },
+      });
+      setData(res.data);
+    } catch (err) {
+      setError(err.response?.data?.message || "Failed to load Admin Dashboard");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchOverview();
+  }, []);
+
+  const handleKycDecision = async (accountType, accountId, status) => {
+    try {
+      await axios.post(
+        `${import.meta.env.VITE_SERVER_URL}/admin/verify-kyc`,
+        { accountType, accountId, status },
+        { headers: { token } }
+      );
+      fetchOverview();
+    } catch (err) {
+      alert(err.response?.data?.message || "Could not update KYC status");
+    }
+  };
+
+  const q = search.trim().toLowerCase();
+  const filteredUsers = (data?.users || []).filter((u) => {
+    if (!q) return true;
+    return (
+      `${u.fullname?.firstname || ""} ${u.fullname?.lastname || ""}`.toLowerCase().includes(q) ||
+      (u.email || "").toLowerCase().includes(q) ||
+      (u.idNumber || "").toLowerCase().includes(q)
+    );
+  });
+  const filteredDrivers = (data?.drivers || []).filter((d) => {
+    if (!q) return true;
+    return (
+      `${d.fullname?.firstname || ""} ${d.fullname?.lastname || ""}`.toLowerCase().includes(q) ||
+      (d.email || "").toLowerCase().includes(q) ||
+      (d.vehicle?.number || "").toLowerCase().includes(q) ||
+      (d.idNumber || "").toLowerCase().includes(q)
+    );
+  });
+
+  return (
+    <div className="w-full h-dvh flex flex-col bg-zinc-50 overflow-hidden">
+      <div className="bg-white border-b px-4 py-3 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            className="p-1.5 rounded-full hover:bg-zinc-100"
+          >
+            <ArrowLeft size={20} />
+          </button>
+          <div>
+            <h1 className="text-base font-bold text-zinc-900">ieRide Admin Dashboard</h1>
+            <p className="text-[11px] text-zinc-500">
+              Revenue flow, KYC documents & trip records
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={fetchOverview}
+          className="p-2 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-zinc-800"
+          title="Refresh"
+        >
+          <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
+        </button>
+      </div>
+
+      {/* Tabs */}
+      <div className="bg-white border-b px-4 py-2 flex gap-2 shrink-0">
+        {[
+          { id: "overview", label: "Revenue", icon: TrendingUp },
+          { id: "users", label: `Users (${data?.users?.length || 0})`, icon: Users },
+          { id: "drivers", label: `Drivers (${data?.drivers?.length || 0})`, icon: Car },
+        ].map((t) => {
+          const Icon = t.icon;
+          const active = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                active ? "bg-black text-white" : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
+              }`}
+            >
+              <Icon size={14} />
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {tab !== "overview" && (
+        <div className="px-4 pt-3 shrink-0">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={`Search ${tab} by name, email, or ID...`}
+            className="w-full bg-white border border-zinc-200 px-3 py-2 rounded-lg text-xs outline-none focus:border-black"
+          />
+        </div>
+      )}
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        {loading && !data ? (
+          <p className="text-center text-sm text-zinc-500 py-10">Loading dashboard...</p>
+        ) : error ? (
+          <div className="bg-red-50 border border-red-200 text-red-700 p-4 rounded-xl text-sm flex items-center gap-2">
+            <ShieldAlert size={18} />
+            <span>{error}</span>
+          </div>
+        ) : tab === "overview" ? (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="bg-white p-3.5 rounded-xl border border-zinc-200">
+                <p className="text-[11px] text-zinc-500 font-medium">Gross Ride Volume</p>
+                <p className="text-lg font-bold text-zinc-900 mt-0.5">
+                  ₦ {Number(data.revenue.totalGrossRevenue || 0).toLocaleString()}
+                </p>
+              </div>
+              <div className="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200">
+                <p className="text-[11px] text-emerald-700 font-medium">
+                  Platform Revenue ({Math.round((data.revenue.commissionRate || 0.2) * 100)}%+Fee)
+                </p>
+                <p className="text-lg font-bold text-emerald-800 mt-0.5">
+                  ₦ {Number(data.revenue.totalPlatformRevenue || 0).toLocaleString()}
+                </p>
+              </div>
+              <div className="bg-white p-3.5 rounded-xl border border-zinc-200">
+                <p className="text-[11px] text-zinc-500 font-medium">Driver Net Earnings</p>
+                <p className="text-lg font-bold text-zinc-900 mt-0.5">
+                  ₦ {Number(data.revenue.totalDriverNet || 0).toLocaleString()}
+                </p>
+              </div>
+              <div className="bg-white p-3.5 rounded-xl border border-zinc-200">
+                <p className="text-[11px] text-zinc-500 font-medium">Driver Wallet Top-Ups</p>
+                <p className="text-lg font-bold text-zinc-900 mt-0.5">
+                  ₦ {Number(data.revenue.totalTopUps || 0).toLocaleString()}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-white p-4 rounded-xl border border-zinc-200 space-y-2">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-zinc-500">
+                Trip Breakdown ({data.rideCounts.total} total)
+              </h3>
+              <div className="grid grid-cols-4 gap-2 text-center">
+                <div className="bg-emerald-50 rounded-lg p-2">
+                  <p className="text-sm font-bold text-emerald-700">{data.rideCounts.completed}</p>
+                  <p className="text-[10px] text-emerald-800">Completed</p>
+                </div>
+                <div className="bg-blue-50 rounded-lg p-2">
+                  <p className="text-sm font-bold text-blue-700">{data.rideCounts.ongoing}</p>
+                  <p className="text-[10px] text-blue-800">Ongoing</p>
+                </div>
+                <div className="bg-amber-50 rounded-lg p-2">
+                  <p className="text-sm font-bold text-amber-700">{data.rideCounts.pending}</p>
+                  <p className="text-[10px] text-amber-800">Pending</p>
+                </div>
+                <div className="bg-red-50 rounded-lg p-2">
+                  <p className="text-sm font-bold text-red-700">{data.rideCounts.cancelled}</p>
+                  <p className="text-[10px] text-red-800">Cancelled</p>
+                </div>
+              </div>
+            </div>
+          </>
+        ) : tab === "users" ? (
+          filteredUsers.map((u) => (
+            <div key={u._id} className="bg-white p-3.5 rounded-xl border border-zinc-200 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-10 h-10 rounded-full bg-blue-500 text-white flex items-center justify-center overflow-hidden shrink-0 font-bold text-sm">
+                    {u.profileImage ? (
+                      <img src={resolveAssetUrl(u.profileImage)} alt="" className="w-full h-full object-cover" />
+                    ) : (
+                      `${u.fullname?.firstname?.[0] || ""}${u.fullname?.lastname?.[0] || ""}`
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-zinc-900 truncate">
+                      {u.fullname?.firstname} {u.fullname?.lastname}
+                    </p>
+                    <p className="text-[11px] text-zinc-500 truncate">{u.email} · {u.phone || "No phone"}</p>
+                  </div>
+                </div>
+                <span
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                    u.kycStatus === "verified"
+                      ? "bg-emerald-100 text-emerald-800"
+                      : u.kycStatus === "pending"
+                      ? "bg-amber-100 text-amber-800"
+                      : u.kycStatus === "rejected"
+                      ? "bg-red-100 text-red-700"
+                      : "bg-zinc-100 text-zinc-600"
+                  }`}
+                >
+                  {u.kycStatus}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-xs bg-zinc-50 p-2 rounded-lg">
+                <div>
+                  <span className="text-zinc-500">Trips:</span>{" "}
+                  <strong>{u.completedTrips}/{u.tripsCount}</strong>
+                </div>
+                <div>
+                  <span className="text-zinc-500">Total Spent:</span>{" "}
+                  <strong>₦ {Number(u.totalSpent || 0).toLocaleString()}</strong>
+                </div>
+                <div className="col-span-2">
+                  <span className="text-zinc-500">ID:</span>{" "}
+                  <strong>{u.idType || "N/A"}</strong> — {u.idNumber || "Not provided"}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {u.idDocument?.url ? (
+                  <a
+                    href={resolveAssetUrl(u.idDocument.url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs text-blue-600 underline"
+                  >
+                    <FileText size={13} />
+                    {u.idDocument.name || "View ID Document"}
+                    <ExternalLink size={11} />
+                  </a>
+                ) : (
+                  <span className="text-[11px] text-zinc-400">No ID document uploaded</span>
+                )}
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleKycDecision("user", u._id, "verified")}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold"
+                  >
+                    <CheckCircle2 size={12} /> Verify
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleKycDecision("user", u._id, "rejected")}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-600 text-white text-[11px] font-semibold"
+                  >
+                    <XCircle size={12} /> Reject
+                  </button>
+                </div>
+              </div>
+
+              {u.recentTrips?.length > 0 && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setExpandedId(expandedId === u._id ? null : u._id)}
+                    className="text-[11px] font-semibold text-zinc-700 underline"
+                  >
+                    {expandedId === u._id ? "Hide Trips" : `View Recent Trips (${u.recentTrips.length})`}
+                  </button>
+                  {expandedId === u._id && (
+                    <div className="mt-2 space-y-1.5">
+                      {u.recentTrips.map((r) => (
+                        <div key={r._id} className="text-[11px] bg-zinc-50 border rounded p-2">
+                          <div className="flex justify-between font-semibold">
+                            <span>{r.status.toUpperCase()} · {r.paymentMethod || "Cash"}</span>
+                            <span>₦ {Number(r.fare || 0).toLocaleString()}</span>
+                          </div>
+                          <p className="text-zinc-600 truncate">From: {r.pickup}</p>
+                          <p className="text-zinc-600 truncate">To: {r.destination}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          ))
+        ) : (
+          filteredDrivers.map((d) => (
+            <div key={d._id} className="bg-white p-3.5 rounded-xl border border-zinc-200 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-10 h-10 rounded-full bg-blue-500 text-white flex items-center justify-center overflow-hidden shrink-0 font-bold text-sm">
+                    {d.profileImage ? (
+                      <img src={resolveAssetUrl(d.profileImage)} alt="" className="w-full h-full object-cover" />
+                    ) : (
+                      `${d.fullname?.firstname?.[0] || ""}${d.fullname?.lastname?.[0] || ""}`
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-zinc-900 truncate">
+                      {d.fullname?.firstname} {d.fullname?.lastname} · ★ {d.ratingAvg.toFixed(1)}
+                    </p>
+                    <p className="text-[11px] text-zinc-500 truncate">
+                      {d.email} · {d.vehicle?.color} {d.vehicle?.type} ({d.vehicle?.number})
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                    d.kycStatus === "verified"
+                      ? "bg-emerald-100 text-emerald-800"
+                      : d.kycStatus === "pending"
+                      ? "bg-amber-100 text-amber-800"
+                      : d.kycStatus === "rejected"
+                      ? "bg-red-100 text-red-700"
+                      : "bg-zinc-100 text-zinc-600"
+                  }`}
+                >
+                  {d.kycStatus}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-xs bg-zinc-50 p-2 rounded-lg">
+                <div>
+                  <span className="text-zinc-500">Trips:</span>{" "}
+                  <strong>{d.completedTrips}/{d.tripsCount}</strong>
+                </div>
+                <div>
+                  <span className="text-zinc-500">Wallet:</span>{" "}
+                  <strong className={d.walletBalance < 0 ? "text-red-700" : "text-emerald-700"}>
+                    ₦ {Number(d.walletBalance || 0).toLocaleString()}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-zinc-500">Earned:</span>{" "}
+                  <strong>₦ {Number(d.totalEarned || 0).toLocaleString()}</strong>
+                </div>
+                <div>
+                  <span className="text-zinc-500">Platform Fee:</span>{" "}
+                  <strong>₦ {Number(d.commissionPaid || 0).toLocaleString()}</strong>
+                </div>
+                <div className="col-span-2">
+                  <span className="text-zinc-500">ID:</span>{" "}
+                  <strong>{d.idType || "N/A"}</strong> — {d.idNumber || "Not provided"}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                {d.idDocument?.url ? (
+                  <a
+                    href={resolveAssetUrl(d.idDocument.url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs text-blue-600 underline"
+                  >
+                    <FileText size={13} /> ID: {d.idDocument.name || "View ID"}
+                    <ExternalLink size={11} />
+                  </a>
+                ) : (
+                  <p className="text-[11px] text-zinc-400">No ID document uploaded</p>
+                )}
+
+                {d.vehicleDocuments?.length > 0 ? (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {d.vehicleDocuments.map((doc, idx) => (
+                      <a
+                        key={idx}
+                        href={resolveAssetUrl(doc.url)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] bg-blue-50 text-blue-700 px-2 py-1 rounded border border-blue-200 underline"
+                      >
+                        <FileText size={12} /> {doc.name || `Vehicle Doc ${idx + 1}`}
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-zinc-400">No vehicle documents uploaded</p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                {d.recentTrips?.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedId(expandedId === d._id ? null : d._id)}
+                    className="text-[11px] font-semibold text-zinc-700 underline"
+                  >
+                    {expandedId === d._id ? "Hide Trips" : `View Recent Trips (${d.recentTrips.length})`}
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleKycDecision("captain", d._id, "verified")}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold"
+                  >
+                    <CheckCircle2 size={12} /> Verify
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleKycDecision("captain", d._id, "rejected")}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-600 text-white text-[11px] font-semibold"
+                  >
+                    <XCircle size={12} /> Reject
+                  </button>
+                </div>
+              </div>
+
+              {expandedId === d._id && d.recentTrips?.length > 0 && (
+                <div className="mt-2 space-y-1.5">
+                  {d.recentTrips.map((r) => (
+                    <div key={r._id} className="text-[11px] bg-zinc-50 border rounded p-2">
+                      <div className="flex justify-between font-semibold">
+                        <span>{r.status.toUpperCase()} · {r.paymentMethod || "Cash"}</span>
+                        <span>₦ {Number(r.fare || 0).toLocaleString()}</span>
+                      </div>
+                      <p className="text-zinc-600 truncate">From: {r.pickup}</p>
+                      <p className="text-zinc-600 truncate">To: {r.destination}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default AdminDashboard;
