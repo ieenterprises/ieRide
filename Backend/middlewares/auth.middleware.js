@@ -35,6 +35,13 @@ module.exports.authUser = async (req, res, next) => {
       emailVerified: Boolean(user.emailVerified),
       suspended: Boolean(user.suspended),
       suspensionInfo: user.suspensionInfo || null,
+      country: user.country || "",
+      currency: user.currency || "USD",
+      profileImage: user.profileImage || "",
+      idType: user.idType || "",
+      idNumber: user.idNumber || "",
+      idDocument: user.idDocument || null,
+      kycStatus: user.kycStatus || "unverified",
     };
     req.userType = "user";
 
@@ -81,6 +88,15 @@ module.exports.authCaptain = async (req, res, next) => {
       emailVerified: Boolean(captain.emailVerified),
       suspended: Boolean(captain.suspended),
       suspensionInfo: captain.suspensionInfo || null,
+      country: captain.country || "",
+      currency: captain.currency || captain.walletCurrency || "USD",
+      walletCurrency: captain.walletCurrency || captain.currency || "NGN",
+      profileImage: captain.profileImage || "",
+      idType: captain.idType || "",
+      idNumber: captain.idNumber || "",
+      idDocument: captain.idDocument || null,
+      vehicleDocuments: Array.isArray(captain.vehicleDocuments) ? captain.vehicleDocuments : [],
+      kycStatus: captain.kycStatus || "unverified",
       vehicle: captain.vehicle,
       status: captain.status,
     };

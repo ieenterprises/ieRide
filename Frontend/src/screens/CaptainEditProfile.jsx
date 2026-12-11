@@ -7,6 +7,7 @@ import { useCaptain } from "../contexts/CaptainContext";
 import { ArrowLeft, Camera, FileText, Files, ShieldCheck, X } from "lucide-react";
 import Console from "../utils/console";
 import { fileToUploadPayload, resolveAssetUrl } from "../utils/fileUpload";
+import { COUNTRIES, getCountryByCode } from "../utils/countries";
 
 function CaptainEditProfile() {
   const token = localStorage.getItem("captain_token");
@@ -17,6 +18,7 @@ function CaptainEditProfile() {
   const [profilePicUpload, setProfilePicUpload] = useState(null);
   const [idDocUpload, setIdDocUpload] = useState(null);
   const [vehicleDocsUpload, setVehicleDocsUpload] = useState([]);
+  const [pendingCountryUpdate, setPendingCountryUpdate] = useState(null);
   const [existingVehicleDocs, setExistingVehicleDocs] = useState(
     () => (Array.isArray(captain?.vehicleDocuments) ? captain.vehicleDocuments : [])
   );
@@ -48,13 +50,14 @@ function CaptainEditProfile() {
     setVehicleDocsUpload((prev) => [...prev, ...payloads]);
   };
 
-  const updateUserProfile = async (data) => {
+  const submitCaptainUpdate = async (data) => {
     const captainData = {
       fullname: {
         firstname: data.firstname,
         lastname: data.lastname,
       },
       phone: data.phone,
+      country: data.country || captain?.country || "",
       idType: data.idType || "",
       idNumber: data.idNumber || "",
       vehicle: {
@@ -87,6 +90,7 @@ function CaptainEditProfile() {
           JSON.stringify({ type: "captain", data: response.data.user })
         );
       }
+      setPendingCountryUpdate(null);
       Console.log(response);
       navigation("/captain/home");
     } catch (error) {
@@ -99,6 +103,16 @@ function CaptainEditProfile() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const updateUserProfile = async (data) => {
+    const prevCountry = String(captain?.country || "").trim().toUpperCase();
+    const nextCountry = String(data.country || "").trim().toUpperCase();
+    if (prevCountry && nextCountry && prevCountry !== nextCountry) {
+      setPendingCountryUpdate(data);
+      return;
+    }
+    await submitCaptainUpdate(data);
   };
 
   useEffect(() => {
@@ -237,6 +251,29 @@ function CaptainEditProfile() {
             defaultValue={captain?.vehicle?.type}
           />
 
+          <div className="my-2">
+            <div className="flex items-center justify-between mb-1">
+              <label className="font-semibold text-sm">Country</label>
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-zinc-100 text-zinc-700">
+                Currency: {captain?.currency || captain?.walletCurrency || getCountryByCode(captain?.country)?.currencyCode || "USD"}
+              </span>
+            </div>
+            <select
+              {...register("country")}
+              defaultValue={captain?.country || ""}
+              className="w-full bg-zinc-100 px-4 py-3 rounded-lg outline-none text-sm"
+            >
+              <option value="" disabled>
+                Select your country
+              </option>
+              {COUNTRIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.name} ({c.currencyCode} - {c.currencySymbol})
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* Driver Identity & Multi-Document Vehicle Verification */}
           <div className="mt-4 pt-3 border-t space-y-3">
             <h3 className="text-sm font-bold text-zinc-900">
@@ -374,6 +411,59 @@ function CaptainEditProfile() {
           />
         </form>
       </div>
+
+      {pendingCountryUpdate && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-2xl shadow-xl p-5 space-y-4">
+            <h2 className="text-base font-bold text-amber-700">
+              Confirm Country Change
+            </h2>
+            <p className="text-xs text-zinc-700 leading-relaxed">
+              Changing your country to{" "}
+              <strong>
+                {getCountryByCode(pendingCountryUpdate.country)?.name || pendingCountryUpdate.country}
+              </strong>{" "}
+              will:
+            </p>
+            <ul className="text-xs text-zinc-700 list-disc pl-4 space-y-1">
+              <li>
+                <strong>Invalidate and delete</strong> your uploaded Valid ID and Vehicle Documentation.
+              </li>
+              <li>
+                Reset your driver status to <strong>Unverified</strong> (you will need to re-verify).
+              </li>
+              <li>
+                Change your account & wallet currency to{" "}
+                <strong>
+                  {getCountryByCode(pendingCountryUpdate.country)?.currencyCode} (
+                  {getCountryByCode(pendingCountryUpdate.country)?.currencySymbol})
+                </strong>.
+              </li>
+            </ul>
+            <p className="text-xs font-semibold text-zinc-800">
+              Do you wish to continue?
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => setPendingCountryUpdate(null)}
+                className="px-3 py-1.5 rounded-lg border text-xs font-semibold text-zinc-700 hover:bg-zinc-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => submitCaptainUpdate(pendingCountryUpdate)}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
+              >
+                {loading ? "Updating..." : "Continue & Update"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

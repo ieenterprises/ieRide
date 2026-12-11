@@ -149,6 +149,8 @@ function rowToDoc(collection, row) {
         kycStatus: row.kyc_status || "unverified",
         suspended: Boolean(row.suspended),
         suspensionInfo: row.suspension_info || null,
+        country: row.country || "",
+        currency: row.currency || "USD",
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       };
@@ -179,6 +181,8 @@ function rowToDoc(collection, row) {
         kycStatus: row.kyc_status || "unverified",
         suspended: Boolean(row.suspended),
         suspensionInfo: row.suspension_info || null,
+        country: row.country || "",
+        currency: row.currency || row.wallet_currency || "USD",
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       };
@@ -256,8 +260,8 @@ async function pgInsert(collection, doc) {
 
   if (collection === "users") {
     await pool.query(
-      `INSERT INTO users (id, firstname, lastname, email, password, phone, socket_id, email_verified, rides, role, profile_image, id_type, id_number, id_document, kyc_status, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+      `INSERT INTO users (id, firstname, lastname, email, password, phone, socket_id, email_verified, rides, role, profile_image, id_type, id_number, id_document, kyc_status, country, currency, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
       [
         id,
         full.fullname?.firstname || "",
@@ -274,14 +278,16 @@ async function pgInsert(collection, doc) {
         full.idNumber || "",
         full.idDocument ? JSON.stringify(full.idDocument) : null,
         full.kycStatus || "unverified",
+        full.country || "",
+        full.currency || "USD",
         full.createdAt,
         full.updatedAt,
       ]
     );
   } else if (collection === "captains") {
     await pool.query(
-      `INSERT INTO captains (id, firstname, lastname, email, password, phone, socket_id, rides, status, vehicle, location, email_verified, wallet_balance, wallet_currency, debt_limit, rating_avg, rating_count, role, profile_image, id_type, id_number, id_document, vehicle_documents, kyc_status, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
+      `INSERT INTO captains (id, firstname, lastname, email, password, phone, socket_id, rides, status, vehicle, location, email_verified, wallet_balance, wallet_currency, debt_limit, rating_avg, rating_count, role, profile_image, id_type, id_number, id_document, vehicle_documents, kyc_status, country, currency, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
       [
         id,
         full.fullname?.firstname || "",
@@ -296,7 +302,7 @@ async function pgInsert(collection, doc) {
         JSON.stringify(full.location || { type: "Point", coordinates: [0, 0] }),
         Boolean(full.emailVerified),
         Number(full.walletBalance ?? 0),
-        full.walletCurrency || "NGN",
+        full.walletCurrency || full.currency || "NGN",
         full.debtLimit != null ? Number(full.debtLimit) : null,
         Number(full.ratingAvg ?? 5),
         Number(full.ratingCount ?? 0),
@@ -307,6 +313,8 @@ async function pgInsert(collection, doc) {
         full.idDocument ? JSON.stringify(full.idDocument) : null,
         JSON.stringify(full.vehicleDocuments || []),
         full.kycStatus || "unverified",
+        full.country || "",
+        full.currency || full.walletCurrency || "NGN",
         full.createdAt,
         full.updatedAt,
       ]
@@ -390,7 +398,7 @@ async function pgUpdateById(collection, id, updated) {
   const now = new Date();
   if (collection === "users") {
     await pool.query(
-      `UPDATE users SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, email_verified=$8, rides=$9, role=$10, profile_image=$11, id_type=$12, id_number=$13, id_document=$14, kyc_status=$15, suspended=$16, suspension_info=$17, updated_at=$18 WHERE id=$1`,
+      `UPDATE users SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, email_verified=$8, rides=$9, role=$10, profile_image=$11, id_type=$12, id_number=$13, id_document=$14, kyc_status=$15, suspended=$16, suspension_info=$17, country=$18, currency=$19, updated_at=$20 WHERE id=$1`,
       [
         id,
         updated.fullname?.firstname || "",
@@ -409,12 +417,14 @@ async function pgUpdateById(collection, id, updated) {
         updated.kycStatus || "unverified",
         Boolean(updated.suspended),
         updated.suspensionInfo ? JSON.stringify(updated.suspensionInfo) : null,
+        updated.country || "",
+        updated.currency || "USD",
         now,
       ]
     );
   } else if (collection === "captains") {
     await pool.query(
-      `UPDATE captains SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, rides=$8, status=$9, vehicle=$10, location=$11, email_verified=$12, wallet_balance=$13, wallet_currency=$14, debt_limit=$15, rating_avg=$16, rating_count=$17, role=$18, profile_image=$19, id_type=$20, id_number=$21, id_document=$22, vehicle_documents=$23, kyc_status=$24, suspended=$25, suspension_info=$26, updated_at=$27 WHERE id=$1`,
+      `UPDATE captains SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, rides=$8, status=$9, vehicle=$10, location=$11, email_verified=$12, wallet_balance=$13, wallet_currency=$14, debt_limit=$15, rating_avg=$16, rating_count=$17, role=$18, profile_image=$19, id_type=$20, id_number=$21, id_document=$22, vehicle_documents=$23, kyc_status=$24, suspended=$25, suspension_info=$26, country=$27, currency=$28, updated_at=$29 WHERE id=$1`,
       [
         id,
         updated.fullname?.firstname || "",
@@ -442,6 +452,8 @@ async function pgUpdateById(collection, id, updated) {
         updated.kycStatus || "unverified",
         Boolean(updated.suspended),
         updated.suspensionInfo ? JSON.stringify(updated.suspensionInfo) : null,
+        updated.country || "",
+        updated.currency || updated.walletCurrency || "NGN",
         now,
       ]
     );

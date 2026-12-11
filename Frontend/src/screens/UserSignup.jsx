@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Button, Heading, Input } from "../components";
 import axios from "axios";
 import Console from "../utils/console";
+import { COUNTRIES } from "../utils/countries";
 
 function UserSignup() {
   const [responseError, setResponseError] = useState("");
@@ -24,7 +25,8 @@ function UserSignup() {
       },
       email: data.email,
       password: data.password,
-      phone: data.phone
+      phone: data.phone,
+      country: data.country,
     };
 
     try {
@@ -80,6 +82,26 @@ function UserSignup() {
             register={register}
             error={errors.phone}
           />
+          <div className="my-2">
+            <label className="font-semibold text-sm block mb-1">Country</label>
+            <select
+              {...register("country", { required: "Please select your country" })}
+              defaultValue=""
+              className="w-full bg-zinc-100 px-4 py-3 rounded-lg outline-black text-sm"
+            >
+              <option value="" disabled>
+                Select your country
+              </option>
+              {COUNTRIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.name} ({c.currencyCode} - {c.currencySymbol})
+                </option>
+              ))}
+            </select>
+            {errors.country && (
+              <p className="text-xs text-red-500 mt-1">{errors.country.message}</p>
+            )}
+          </div>
           <Input
             label={"Email"}
             type={"email"}

@@ -5,6 +5,7 @@ import { Button, Heading, Input } from "../components";
 import axios from "axios";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import Console from "../utils/console";
+import { COUNTRIES } from "../utils/countries";
 
 function CaptainSignup() {
   const [responseError, setResponseError] = useState("");
@@ -28,6 +29,7 @@ function CaptainSignup() {
       email: data.email,
       password: data.password,
       phone: data.phone,
+      country: data.country,
       vehicle: {
         color: data.color,
         number: data.number,
@@ -91,6 +93,26 @@ function CaptainSignup() {
                 register={register}
                 error={errors.phone}
               />
+              <div className="my-2">
+                <label className="font-semibold text-sm block mb-1">Country</label>
+                <select
+                  {...register("country", { required: "Please select your country" })}
+                  defaultValue=""
+                  className="w-full bg-zinc-100 px-4 py-3 rounded-lg outline-black text-sm"
+                >
+                  <option value="" disabled>
+                    Select your country
+                  </option>
+                  {COUNTRIES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.name} ({c.currencyCode} - {c.currencySymbol})
+                    </option>
+                  ))}
+                </select>
+                {errors.country && (
+                  <p className="text-xs text-red-500 mt-1">{errors.country.message}</p>
+                )}
+              </div>
               <Input
                 label={"Email"}
                 type={"email"}

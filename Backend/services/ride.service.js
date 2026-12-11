@@ -6,13 +6,13 @@ const walletService = require("./wallet.service");
 const { getCurrencyForCountry } = require("../lib/currency");
 const crypto = require("crypto");
 
-const getFare = async (pickup, destination) => {
+const getFare = async (pickup, destination, preferredCountryCode = "") => {
   if (!pickup || !destination) {
     throw new Error("Pickup and destination are required");
   }
 
   const distanceTime = await mapService.getDistanceTime(pickup, destination);
-  let countryCode = distanceTime.countryCode || "";
+  let countryCode = String(preferredCountryCode || "").trim().toUpperCase() || distanceTime.countryCode || "";
   if (!countryCode) {
     try {
       const details = await mapService.getAddressDetails(pickup);
@@ -93,7 +93,11 @@ module.exports.createRide = async ({
   }
 
   try {
-    const { fare, distanceTime, currency } = await getFare(pickup, destination);
+    const { fare, distanceTime, currency } = await getFare(
+      pickup,
+      destination,
+      userData?.country || ""
+    );
     const finalFare =
       offeredFare && Number(offeredFare) > 0 ? Math.round(Number(offeredFare)) : fare[vehicleType];
 
@@ -110,6 +114,7 @@ module.exports.createRide = async ({
       bookingFor: bookingFor || "self",
       passengerName: passengerName || "",
       passengerPhone: passengerPhone || "",
+      country: userData?.country || currency?.countryCode || "",
       currency,
       vehicle: vehicleType,
       distance: distanceTime.distance.value,

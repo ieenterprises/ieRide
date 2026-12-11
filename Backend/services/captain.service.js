@@ -1,4 +1,5 @@
 const captainModel = require("../models/captain.model");
+const { getCurrencyForCountry } = require("../lib/currency");
 
 module.exports.createCaptain = async (
   firstname,
@@ -9,13 +10,16 @@ module.exports.createCaptain = async (
   color,
   number,
   capacity,
-  type
+  type,
+  country
 ) => {
   if (!firstname || !email || !password) {
     throw new Error("All fields are required");
   }
 
   const hashedPassword = await captainModel.hashPassword(password);
+  const countryCode = String(country || "NG").trim().toUpperCase();
+  const curr = getCurrencyForCountry(countryCode);
 
   const captain = await captainModel.create({
     fullname: {
@@ -25,6 +29,9 @@ module.exports.createCaptain = async (
     email,
     password: hashedPassword,
     phone,
+    country: countryCode,
+    currency: curr.code,
+    walletCurrency: curr.code,
     vehicle: {
       color,
       number,

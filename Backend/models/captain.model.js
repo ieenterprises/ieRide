@@ -62,6 +62,8 @@ if (!isMongoMode()) {
         coordinates: { type: [Number], required: true },
       },
       emailVerified: { type: Boolean, default: false },
+      country: { type: String, default: "" },
+      currency: { type: String, default: "USD" },
       walletBalance: { type: Number, default: 0 },
       walletCurrency: { type: String, default: "NGN" },
       debtLimit: { type: Number },

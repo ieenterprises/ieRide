@@ -9,6 +9,7 @@ import Console from "../utils/console";
 import { useAlert } from "../hooks/useAlert";
 import { Alert } from "../components";
 import { fileToUploadPayload, resolveAssetUrl } from "../utils/fileUpload";
+import { COUNTRIES, getCountryByCode } from "../utils/countries";
 
 function UserEditProfile() {
   const token = localStorage.getItem("token");
@@ -16,6 +17,7 @@ function UserEditProfile() {
   const [loading, setLoading] = useState(false);
   const [profilePicUpload, setProfilePicUpload] = useState(null);
   const [idDocUpload, setIdDocUpload] = useState(null);
+  const [pendingCountryUpdate, setPendingCountryUpdate] = useState(null);
   const { alert, showAlert, hideAlert } = useAlert();
 
   const {
@@ -41,13 +43,14 @@ function UserEditProfile() {
     setIdDocUpload(payload);
   };
 
-  const updateUserProfile = async (data) => {
+  const submitProfileUpdate = async (data) => {
     const userData = {
       fullname: {
         firstname: data.firstname,
         lastname: data.lastname,
       },
       phone: data.phone,
+      country: data.country || user?.country || "",
       idType: data.idType || "",
       idNumber: data.idNumber || "",
       ...(profilePicUpload ? { profileImageUpload: profilePicUpload } : {}),
@@ -72,6 +75,7 @@ function UserEditProfile() {
           JSON.stringify({ type: "user", data: response.data.user })
         );
       }
+      setPendingCountryUpdate(null);
       showAlert("Edit Successful", "Your profile & verification details have been updated", "success");
 
       setTimeout(() => {
@@ -87,6 +91,16 @@ function UserEditProfile() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const updateUserProfile = async (data) => {
+    const prevCountry = String(user?.country || "").trim().toUpperCase();
+    const nextCountry = String(data.country || "").trim().toUpperCase();
+    if (prevCountry && nextCountry && prevCountry !== nextCountry) {
+      setPendingCountryUpdate(data);
+      return;
+    }
+    await submitProfileUpdate(data);
   };
 
   useEffect(() => {
@@ -196,6 +210,28 @@ function UserEditProfile() {
             error={errors.phone}
             defaultValue={user?.phone}
           />
+          <div className="my-2">
+            <div className="flex items-center justify-between mb-1">
+              <label className="font-semibold text-sm">Country</label>
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-zinc-100 text-zinc-700">
+                Currency: {user?.currency || getCountryByCode(user?.country)?.currencyCode || "USD"}
+              </span>
+            </div>
+            <select
+              {...register("country")}
+              defaultValue={user?.country || ""}
+              className="w-full bg-zinc-100 px-4 py-3 rounded-lg outline-none text-sm"
+            >
+              <option value="" disabled>
+                Select your country
+              </option>
+              {COUNTRIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.name} ({c.currencyCode} - {c.currencySymbol})
+                </option>
+              ))}
+            </select>
+          </div>
 
           {/* Identity Verification */}
           <div className="mt-4 pt-3 border-t space-y-2">
@@ -265,6 +301,59 @@ function UserEditProfile() {
           />
         </form>
       </div>
+
+      {pendingCountryUpdate && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-2xl shadow-xl p-5 space-y-4">
+            <h2 className="text-base font-bold text-amber-700">
+              Confirm Country Change
+            </h2>
+            <p className="text-xs text-zinc-700 leading-relaxed">
+              Changing your country to{" "}
+              <strong>
+                {getCountryByCode(pendingCountryUpdate.country)?.name || pendingCountryUpdate.country}
+              </strong>{" "}
+              will:
+            </p>
+            <ul className="text-xs text-zinc-700 list-disc pl-4 space-y-1">
+              <li>
+                <strong>Invalidate and delete</strong> your uploaded Valid ID documentation.
+              </li>
+              <li>
+                Reset your profile status to <strong>Unverified</strong> (you will need to re-verify).
+              </li>
+              <li>
+                Change your currency to{" "}
+                <strong>
+                  {getCountryByCode(pendingCountryUpdate.country)?.currencyCode} (
+                  {getCountryByCode(pendingCountryUpdate.country)?.currencySymbol})
+                </strong>.
+              </li>
+            </ul>
+            <p className="text-xs font-semibold text-zinc-800">
+              Do you wish to continue?
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => setPendingCountryUpdate(null)}
+                className="px-3 py-1.5 rounded-lg border text-xs font-semibold text-zinc-700 hover:bg-zinc-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => submitProfileUpdate(pendingCountryUpdate)}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
+              >
+                {loading ? "Updating..." : "Continue & Update"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

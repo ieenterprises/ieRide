@@ -18,6 +18,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { resolveAssetUrl } from "../utils/fileUpload";
+import { COUNTRIES, getCountryByCode, getCurrencySymbol } from "../utils/countries";
 
 function AdminDashboard() {
   const navigate = useNavigate();
@@ -27,6 +28,7 @@ function AdminDashboard() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState("overview");
   const [search, setSearch] = useState("");
+  const [countryFilter, setCountryFilter] = useState("ALL");
   const [expandedId, setExpandedId] = useState(null);
   const [suspendTarget, setSuspendTarget] = useState(null);
   const [suspendMessage, setSuspendMessage] = useState("");
@@ -139,7 +141,12 @@ function AdminDashboard() {
   };
 
   const q = search.trim().toLowerCase();
+  const matchesCountry = (itemCountry) =>
+    countryFilter === "ALL" ||
+    String(itemCountry || "").trim().toUpperCase() === countryFilter;
+
   const filteredUsers = (data?.users || []).filter((u) => {
+    if (!matchesCountry(u.country)) return false;
     if (!q) return true;
     return (
       `${u.fullname?.firstname || ""} ${u.fullname?.lastname || ""}`.toLowerCase().includes(q) ||
@@ -149,6 +156,7 @@ function AdminDashboard() {
     );
   });
   const filteredDrivers = (data?.drivers || []).filter((d) => {
+    if (!matchesCountry(d.country)) return false;
     if (!q) return true;
     return (
       `${d.fullname?.firstname || ""} ${d.fullname?.lastname || ""}`.toLowerCase().includes(q) ||
@@ -158,6 +166,9 @@ function AdminDashboard() {
       (d.idNumber || "").toLowerCase().includes(q)
     );
   });
+  const filteredCountryRevenue = (data?.revenueByCountry || []).filter((r) =>
+    countryFilter === "ALL" ? true : r.countryCode === countryFilter
+  );
 
   return (
     <div className="w-full h-dvh flex flex-col bg-zinc-50 overflow-hidden">
@@ -212,17 +223,30 @@ function AdminDashboard() {
         })}
       </div>
 
-      {tab !== "overview" && (
-        <div className="px-4 pt-3 shrink-0">
+      {/* Country Filter & Search */}
+      <div className="px-4 pt-3 flex flex-wrap gap-2 shrink-0">
+        <select
+          value={countryFilter}
+          onChange={(e) => setCountryFilter(e.target.value)}
+          className="bg-white border border-zinc-200 px-3 py-2 rounded-lg text-xs font-medium outline-none focus:border-black"
+        >
+          <option value="ALL">All Countries (Global)</option>
+          {COUNTRIES.map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.name} ({c.currencyCode})
+            </option>
+          ))}
+        </select>
+        {tab !== "overview" && (
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={`Search ${tab} by name, email, or ID...`}
-            className="w-full bg-white border border-zinc-200 px-3 py-2 rounded-lg text-xs outline-none focus:border-black"
+            placeholder={`Search ${tab} by name, email, phone, or ID...`}
+            className="flex-1 min-w-[180px] bg-white border border-zinc-200 px-3 py-2 rounded-lg text-xs outline-none focus:border-black"
           />
-        </div>
-      )}
+        )}
+      </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
         {loading && !data ? (
@@ -234,6 +258,65 @@ function AdminDashboard() {
           </div>
         ) : tab === "overview" ? (
           <>
+            <div className="bg-zinc-900 text-white p-4 rounded-xl space-y-2">
+              <p className="text-[11px] uppercase tracking-wide text-zinc-400 font-semibold">
+                Overall Global Revenue (All Countries Combined · USD Equivalent)
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <p className="text-[10px] text-zinc-400">Gross Volume</p>
+                  <p className="text-base font-bold">
+                    $ {Number(data.revenue.totalGrossUsd || 0).toLocaleString()}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-emerald-300">Platform Fee</p>
+                  <p className="text-base font-bold text-emerald-400">
+                    $ {Number(data.revenue.totalPlatformUsd || 0).toLocaleString()}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-zinc-400">Driver Net</p>
+                  <p className="text-base font-bold">
+                    $ {Number(data.revenue.totalDriverNetUsd || 0).toLocaleString()}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {filteredCountryRevenue.length > 0 && (
+              <div className="bg-white p-4 rounded-xl border border-zinc-200 space-y-2.5">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-zinc-500">
+                  Revenue by Country
+                </h3>
+                <div className="space-y-2">
+                  {filteredCountryRevenue.map((cr) => (
+                    <div
+                      key={cr.countryCode}
+                      className="p-3 rounded-lg bg-zinc-50 border border-zinc-200 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div>
+                        <p className="font-bold text-zinc-900">
+                          {cr.countryName} ({cr.countryCode}) · {cr.currencyCode}
+                        </p>
+                        <p className="text-[11px] text-zinc-500">
+                          {cr.completedRides} completed trip(s)
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-bold text-zinc-900">
+                          Gross: {cr.currencySymbol} {Number(cr.grossRevenue || 0).toLocaleString()}
+                        </p>
+                        <p className="text-[11px] text-emerald-700 font-semibold">
+                          Platform: {cr.currencySymbol} {Number(cr.platformRevenue || 0).toLocaleString()} ($ {Number(cr.platformRevenueUsd || 0).toFixed(2)})
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-3">
               <div className="bg-white p-3.5 rounded-xl border border-zinc-200">
                 <p className="text-[11px] text-zinc-500 font-medium">Gross Ride Volume</p>
@@ -303,7 +386,9 @@ function AdminDashboard() {
                     <p className="text-sm font-bold text-zinc-900 truncate">
                       {u.fullname?.firstname} {u.fullname?.lastname}
                     </p>
-                    <p className="text-[11px] text-zinc-500 truncate">{u.email} · {u.phone || "No phone"}</p>
+                    <p className="text-[11px] text-zinc-500 truncate">
+                      {u.email} · {u.phone || "No phone"} · {getCountryByCode(u.country)?.name || u.country || "No country"} ({u.currency || "USD"})
+                    </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -460,7 +545,7 @@ function AdminDashboard() {
                       {d.fullname?.firstname} {d.fullname?.lastname} · ★ {d.ratingAvg.toFixed(1)}
                     </p>
                     <p className="text-[11px] text-zinc-500 truncate">
-                      {d.email} · {d.phone || "No phone"} · {d.vehicle?.color} {d.vehicle?.type} ({d.vehicle?.number})
+                      {d.email} · {d.phone || "No phone"} · {getCountryByCode(d.country)?.name || d.country || "No country"} ({d.currency || "USD"}) · {d.vehicle?.color} {d.vehicle?.type} ({d.vehicle?.number})
                     </p>
                   </div>
                 </div>

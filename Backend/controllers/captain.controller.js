@@ -5,6 +5,7 @@ const { validationResult } = require("express-validator");
 const blacklistTokenModel = require("../models/blacklistToken.model");
 const walletService = require("../services/wallet.service");
 const { isAdminAccount, saveBase64Upload } = require("../lib/admin");
+const { getCurrencyForCountry } = require("../lib/currency");
 const jwt = require("jsonwebtoken");
 
 module.exports.registerCaptain = asyncHandler(async (req, res) => {
@@ -14,7 +15,7 @@ module.exports.registerCaptain = asyncHandler(async (req, res) => {
     return res.status(400).json(errors.array());
   }
 
-  const { fullname, email, password, phone, vehicle } = req.body;
+  const { fullname, email, password, phone, vehicle, country } = req.body;
 
   const alreadyExists = await captainModel.findOne({ email });
 
@@ -31,7 +32,8 @@ module.exports.registerCaptain = asyncHandler(async (req, res) => {
     vehicle.color,
     vehicle.number,
     vehicle.capacity,
-    vehicle.type
+    vehicle.type,
+    country
   );
 
   const token = captain.generateAuthToken();
@@ -118,41 +120,67 @@ module.exports.updateCaptainProfile = asyncHandler(async (req, res) => {
   const { captainData } = req.body;
   const updateFields = { ...(captainData || {}) };
 
+  const nextCountry = String(captainData?.country || "").trim().toUpperCase();
+  const prevCountry = String(req.captain.country || "").trim().toUpperCase();
+  const countryChanged = Boolean(nextCountry && nextCountry !== prevCountry);
+
   if (captainData?.profileImageUpload?.dataUrl) {
     const savedPic = await saveBase64Upload(captainData.profileImageUpload);
     if (savedPic) updateFields.profileImage = savedPic.url;
   }
   delete updateFields.profileImageUpload;
 
-  if (captainData?.idDocumentUpload?.dataUrl) {
-    const savedId = await saveBase64Upload(captainData.idDocumentUpload);
-    if (savedId) updateFields.idDocument = savedId;
-  }
-  delete updateFields.idDocumentUpload;
-
-  if (Array.isArray(captainData?.vehicleDocumentsUpload) && captainData.vehicleDocumentsUpload.length > 0) {
-    const existingDocs = Array.isArray(captainData.existingVehicleDocuments)
-      ? captainData.existingVehicleDocuments
-      : Array.isArray(req.captain.vehicleDocuments)
-      ? req.captain.vehicleDocuments
-      : [];
-    const uploadedDocs = [];
-    for (const fileItem of captainData.vehicleDocumentsUpload) {
-      const savedDoc = await saveBase64Upload(fileItem);
-      if (savedDoc) uploadedDocs.push(savedDoc);
+  if (countryChanged) {
+    const nextCurr = getCurrencyForCountry(nextCountry).code;
+    updateFields.country = nextCountry;
+    updateFields.currency = nextCurr;
+    updateFields.walletCurrency = nextCurr;
+    updateFields.idType = "";
+    updateFields.idNumber = "";
+    updateFields.idDocument = null;
+    updateFields.vehicleDocuments = [];
+    updateFields.kycStatus = "unverified";
+    delete updateFields.idDocumentUpload;
+    delete updateFields.vehicleDocumentsUpload;
+    delete updateFields.existingVehicleDocuments;
+  } else {
+    if (nextCountry && !prevCountry) {
+      const nextCurr = getCurrencyForCountry(nextCountry).code;
+      updateFields.country = nextCountry;
+      updateFields.currency = nextCurr;
+      updateFields.walletCurrency = nextCurr;
     }
-    updateFields.vehicleDocuments = [...existingDocs, ...uploadedDocs];
-  } else if (Array.isArray(captainData?.existingVehicleDocuments)) {
-    updateFields.vehicleDocuments = captainData.existingVehicleDocuments;
-  }
-  delete updateFields.vehicleDocumentsUpload;
-  delete updateFields.existingVehicleDocuments;
 
-  if (
-    (updateFields.idDocument || req.captain.idDocument || updateFields.vehicleDocuments?.length) &&
-    req.captain.kycStatus !== "verified"
-  ) {
-    updateFields.kycStatus = "pending";
+    if (captainData?.idDocumentUpload?.dataUrl) {
+      const savedId = await saveBase64Upload(captainData.idDocumentUpload);
+      if (savedId) updateFields.idDocument = savedId;
+    }
+    delete updateFields.idDocumentUpload;
+
+    if (Array.isArray(captainData?.vehicleDocumentsUpload) && captainData.vehicleDocumentsUpload.length > 0) {
+      const existingDocs = Array.isArray(captainData.existingVehicleDocuments)
+        ? captainData.existingVehicleDocuments
+        : Array.isArray(req.captain.vehicleDocuments)
+        ? req.captain.vehicleDocuments
+        : [];
+      const uploadedDocs = [];
+      for (const fileItem of captainData.vehicleDocumentsUpload) {
+        const savedDoc = await saveBase64Upload(fileItem);
+        if (savedDoc) uploadedDocs.push(savedDoc);
+      }
+      updateFields.vehicleDocuments = [...existingDocs, ...uploadedDocs];
+    } else if (Array.isArray(captainData?.existingVehicleDocuments)) {
+      updateFields.vehicleDocuments = captainData.existingVehicleDocuments;
+    }
+    delete updateFields.vehicleDocumentsUpload;
+    delete updateFields.existingVehicleDocuments;
+
+    if (
+      (updateFields.idDocument || req.captain.idDocument || updateFields.vehicleDocuments?.length) &&
+      req.captain.kycStatus !== "verified"
+    ) {
+      updateFields.kycStatus = "pending";
+    }
   }
 
   const updatedCaptainData = await captainModel.findOneAndUpdate(

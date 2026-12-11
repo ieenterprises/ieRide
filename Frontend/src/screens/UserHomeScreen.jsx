@@ -75,7 +75,7 @@ function UserHomeScreen() {
 
   // Panels
   const [showFindTripPanel, setShowFindTripPanel] = useState(true);
-  const [findTripCollapsed, setFindTripCollapsed] = useState(false);
+  const [findTripCollapsed, setFindTripCollapsed] = useState(true);
   const [showSelectVehiclePanel, setShowSelectVehiclePanel] = useState(false);
   const [showSelectRiderPanel, setShowSelectRiderPanel] = useState(false);
   const [showSelectPaymentPanel, setShowSelectPaymentPanel] = useState(false);

@@ -50,6 +50,8 @@ if (!isMongoMode()) {
       phone: { type: String, minlength: 10, maxlength: 10 },
       socketId: { type: String },
       emailVerified: { type: Boolean, default: false },
+      country: { type: String, default: "" },
+      currency: { type: String, default: "USD" },
       rides: [{ type: mongoose.Schema.Types.ObjectId, ref: "Ride" }],
     },
     { timestamps: true }

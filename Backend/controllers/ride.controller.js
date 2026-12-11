@@ -140,7 +140,8 @@ module.exports.getFare = async (req, res) => {
   try {
     const { fare, distanceTime, currency } = await rideService.getFare(
       pickup,
-      destination
+      destination,
+      req.user?.country || ""
     );
     return res.status(200).json({ fare, distanceTime, currency });
   } catch (err) {

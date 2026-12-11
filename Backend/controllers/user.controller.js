@@ -4,6 +4,7 @@ const userService = require("../services/user.service");
 const { validationResult } = require("express-validator");
 const blacklistTokenModel = require("../models/blacklistToken.model");
 const { isAdminAccount, saveBase64Upload } = require("../lib/admin");
+const { getCurrencyForCountry } = require("../lib/currency");
 const jwt = require("jsonwebtoken");
 
 module.exports.registerUser = asyncHandler(async (req, res) => {
@@ -13,7 +14,7 @@ module.exports.registerUser = asyncHandler(async (req, res) => {
     return res.status(400).json(errors.array());
   }
 
-  const { fullname, email, password, phone } = req.body;
+  const { fullname, email, password, phone, country } = req.body;
 
   const alreadyExists = await userModel.findOne({ email });
 
@@ -26,7 +27,8 @@ module.exports.registerUser = asyncHandler(async (req, res) => {
     fullname.lastname,
     email,
     password,
-    phone
+    phone,
+    country
   );
 
   const token = user.generateAuthToken();
@@ -131,6 +133,8 @@ module.exports.loginUser = asyncHandler(async (req, res) => {
       rides: user.rides,
       socketId: user.socketId,
       emailVerified: user.emailVerified,
+      country: user.country || "",
+      currency: user.currency || "USD",
       profileImage: user.profileImage || "",
       idType: user.idType || "",
       idNumber: user.idNumber || "",
@@ -153,30 +157,47 @@ module.exports.updateUserProfile = asyncHandler(async (req, res) => {
     return res.status(400).json(errors.array());
   }
 
-  const { fullname, phone, idType, idNumber, profileImageUpload, idDocumentUpload } = req.body;
+  const { fullname, phone, country, idType, idNumber, profileImageUpload, idDocumentUpload } = req.body;
   const updateFields = {
     fullname,
     phone,
   };
 
-  if (idType !== undefined) updateFields.idType = idType;
-  if (idNumber !== undefined) updateFields.idNumber = idNumber;
+  const nextCountry = String(country || "").trim().toUpperCase();
+  const prevCountry = String(req.user.country || "").trim().toUpperCase();
+  const countryChanged = Boolean(nextCountry && nextCountry !== prevCountry);
+
+  if (countryChanged) {
+    updateFields.country = nextCountry;
+    updateFields.currency = getCurrencyForCountry(nextCountry).code;
+    updateFields.idType = "";
+    updateFields.idNumber = "";
+    updateFields.idDocument = null;
+    updateFields.kycStatus = "unverified";
+  } else {
+    if (nextCountry && !prevCountry) {
+      updateFields.country = nextCountry;
+      updateFields.currency = getCurrencyForCountry(nextCountry).code;
+    }
+    if (idType !== undefined) updateFields.idType = idType;
+    if (idNumber !== undefined) updateFields.idNumber = idNumber;
+
+    if (idDocumentUpload?.dataUrl) {
+      const savedDoc = await saveBase64Upload(idDocumentUpload);
+      if (savedDoc) {
+        updateFields.idDocument = savedDoc;
+        if (req.user.kycStatus !== "verified") {
+          updateFields.kycStatus = "pending";
+        }
+      }
+    } else if (idNumber && req.user.idDocument && req.user.kycStatus === "unverified") {
+      updateFields.kycStatus = "pending";
+    }
+  }
 
   if (profileImageUpload?.dataUrl) {
     const savedPic = await saveBase64Upload(profileImageUpload);
     if (savedPic) updateFields.profileImage = savedPic.url;
-  }
-
-  if (idDocumentUpload?.dataUrl) {
-    const savedDoc = await saveBase64Upload(idDocumentUpload);
-    if (savedDoc) {
-      updateFields.idDocument = savedDoc;
-      if (req.user.kycStatus !== "verified") {
-        updateFields.kycStatus = "pending";
-      }
-    }
-  } else if (idNumber && req.user.idDocument && req.user.kycStatus === "unverified") {
-    updateFields.kycStatus = "pending";
   }
 
   const updatedUserData = await userModel.findOneAndUpdate(

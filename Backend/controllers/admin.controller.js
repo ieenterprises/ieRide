@@ -6,6 +6,7 @@ const walletTransactionModel = require("../models/wallet-transaction.model");
 const blacklistTokenModel = require("../models/blacklistToken.model");
 const walletService = require("../services/wallet.service");
 const { isAdminAccount } = require("../lib/admin");
+const { getCurrencyForCountry, toUsd } = require("../lib/currency");
 
 async function authAdmin(req, res, next) {
   const token = req.cookies?.token || req.headers?.token;
@@ -46,23 +47,83 @@ async function getAdminOverview(req, res) {
       walletTransactionModel.find({}),
     ]);
 
+    const userById = new Map(users.map((u) => [String(u._id), u]));
+    const captainById = new Map(captains.map((c) => [String(c._id), c]));
+
     const completedRides = rides.filter((r) => r.status === "completed");
     let totalGrossRevenue = 0;
     let totalPlatformRevenue = 0;
     let totalDriverNet = 0;
+    let totalGrossUsd = 0;
+    let totalPlatformUsd = 0;
+    let totalDriverNetUsd = 0;
+    const countryRevenueMap = new Map();
 
     for (const r of completedRides) {
       const fare = Number(r.fare || 0);
-      totalGrossRevenue += fare;
+      const rideUser = userById.get(String(r.user));
+      const rideCaptain = captainById.get(String(r.captain));
+      const rideCountry =
+        String(
+          r.country ||
+            r.currency?.countryCode ||
+            rideUser?.country ||
+            rideCaptain?.country ||
+            "NG"
+        )
+          .trim()
+          .toUpperCase() || "NG";
+      const currInfo = getCurrencyForCountry(rideCountry);
+      const currCode = r.currency?.code || currInfo.code;
+
+      let pFee = 0;
+      let dNet = 0;
       if (r.platformFee != null && r.driverNet != null) {
-        totalPlatformRevenue += Number(r.platformFee);
-        totalDriverNet += Number(r.driverNet);
+        pFee = Number(r.platformFee);
+        dNet = Number(r.driverNet);
       } else {
-        const bd = walletService.calculateFareBreakdown(fare, r.currency?.code || "NGN");
-        totalPlatformRevenue += bd.platformFee;
-        totalDriverNet += bd.driverNet;
+        const bd = walletService.calculateFareBreakdown(fare, currCode);
+        pFee = bd.platformFee;
+        dNet = bd.driverNet;
       }
+
+      totalGrossRevenue += fare;
+      totalPlatformRevenue += pFee;
+      totalDriverNet += dNet;
+
+      const grossUsd = toUsd(fare, currCode);
+      const platformUsd = toUsd(pFee, currCode);
+      const driverUsd = toUsd(dNet, currCode);
+      totalGrossUsd += grossUsd;
+      totalPlatformUsd += platformUsd;
+      totalDriverNetUsd += driverUsd;
+
+      if (!countryRevenueMap.has(rideCountry)) {
+        countryRevenueMap.set(rideCountry, {
+          countryCode: rideCountry,
+          countryName: currInfo.countryName || rideCountry,
+          currencyCode: currCode,
+          currencySymbol: r.currency?.symbol || currInfo.symbol,
+          completedRides: 0,
+          grossRevenue: 0,
+          platformRevenue: 0,
+          driverNet: 0,
+          grossRevenueUsd: 0,
+          platformRevenueUsd: 0,
+        });
+      }
+      const entry = countryRevenueMap.get(rideCountry);
+      entry.completedRides += 1;
+      entry.grossRevenue += fare;
+      entry.platformRevenue += pFee;
+      entry.driverNet += dNet;
+      entry.grossRevenueUsd += grossUsd;
+      entry.platformRevenueUsd += platformUsd;
     }
+
+    const revenueByCountry = Array.from(countryRevenueMap.values()).sort(
+      (a, b) => b.grossRevenueUsd - a.grossRevenueUsd
+    );
 
     const totalTopUps = walletTx
       .filter((t) => t.type === "topup")
@@ -90,6 +151,8 @@ async function getAdminOverview(req, res) {
         idNumber: u.idNumber || "",
         idDocument: u.idDocument || null,
         kycStatus: u.kycStatus || "unverified",
+        country: u.country || "",
+        currency: u.currency || getCurrencyForCountry(u.country).code,
         suspended: Boolean(u.suspended),
         suspensionInfo: u.suspensionInfo || null,
         tripsCount: uRides.length,
@@ -131,6 +194,8 @@ async function getAdminOverview(req, res) {
         idDocument: c.idDocument || null,
         vehicleDocuments: Array.isArray(c.vehicleDocuments) ? c.vehicleDocuments : [],
         kycStatus: c.kycStatus || "unverified",
+        country: c.country || "",
+        currency: c.currency || c.walletCurrency || getCurrencyForCountry(c.country).code,
         suspended: Boolean(c.suspended),
         suspensionInfo: c.suspensionInfo || null,
         ratingAvg: Number(c.ratingAvg ?? 5),
@@ -151,10 +216,14 @@ async function getAdminOverview(req, res) {
         totalGrossRevenue,
         totalPlatformRevenue,
         totalDriverNet,
+        totalGrossUsd: Number(totalGrossUsd.toFixed(2)),
+        totalPlatformUsd: Number(totalPlatformUsd.toFixed(2)),
+        totalDriverNetUsd: Number(totalDriverNetUsd.toFixed(2)),
         totalTopUps,
         totalWalletBalances,
         commissionRate: walletService.COMMISSION_RATE,
       },
+      revenueByCountry,
       rideCounts: {
         total: rides.length,
         completed: completedRides.length,
