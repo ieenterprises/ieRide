@@ -2,11 +2,24 @@ import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
-const GOOGLE_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API;
-const hasGoogleKey = Boolean(GOOGLE_API_KEY && !GOOGLE_API_KEY.startsWith("<"));
+const ENV_GOOGLE_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API;
+const hasEnvGoogleKey = Boolean(ENV_GOOGLE_API_KEY && !ENV_GOOGLE_API_KEY.startsWith("<"));
+
+let keyPromise = null;
+function resolveGoogleMapsKey() {
+  if (hasEnvGoogleKey) return Promise.resolve(ENV_GOOGLE_API_KEY);
+  if (keyPromise) return keyPromise;
+  const serverBase = import.meta.env.VITE_SERVER_URL || "";
+  keyPromise = fetch(`${serverBase}/map/config`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => (d?.googleMapsApiKey && !d.googleMapsApiKey.startsWith("<") ? d.googleMapsApiKey : ""))
+    .catch(() => "");
+  return keyPromise;
+}
 
 let googleLoaderPromise = null;
 function loadGoogleMapsSdk(apiKey) {
+  if (!apiKey) return Promise.reject(new Error("Missing Google Maps API key"));
   if (window.google?.maps) return Promise.resolve(window.google.maps);
   if (googleLoaderPromise) return googleLoaderPromise;
 
@@ -25,8 +38,10 @@ function loadGoogleMapsSdk(apiKey) {
   return googleLoaderPromise;
 }
 
-if (typeof window !== "undefined" && hasGoogleKey) {
-  loadGoogleMapsSdk(GOOGLE_API_KEY).catch(() => {});
+if (typeof window !== "undefined") {
+  resolveGoogleMapsKey()
+    .then((key) => (key ? loadGoogleMapsSdk(key) : null))
+    .catch(() => {});
 }
 
 function createHtmlOverlay(maps, map, position, html, anchor = { x: 0.5, y: 0.5 }, onClick = null) {
@@ -127,7 +142,8 @@ function GoogleRideMap({
       if (typeof prevAuthFailure === "function") prevAuthFailure();
     };
 
-    loadGoogleMapsSdk(GOOGLE_API_KEY)
+    resolveGoogleMapsKey()
+      .then((key) => loadGoogleMapsSdk(key))
       .then((maps) => {
         if (cancelled || !containerRef.current || mapRef.current) return;
         mapsApiRef.current = maps;
@@ -457,11 +473,18 @@ function LeafletRideMap({
 }
 
 function RideMap(props) {
-  const [useFallback, setUseFallback] = useState(!hasGoogleKey);
-  if (useFallback) {
-    return <LeafletRideMap {...props} />;
+  const [mapError, setMapError] = useState(false);
+  if (mapError) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center bg-zinc-100 text-zinc-600 p-6 text-center">
+        <p className="text-sm font-semibold text-zinc-800">Google Maps could not load</p>
+        <p className="text-xs text-zinc-500 mt-1">
+          Verify GOOGLE_MAPS_API and Maps JavaScript API billing in Google Cloud Console.
+        </p>
+      </div>
+    );
   }
-  return <GoogleRideMap {...props} onFallback={() => setUseFallback(true)} />;
+  return <GoogleRideMap {...props} onFallback={() => setMapError(true)} />;
 }
 
 export default RideMap;
