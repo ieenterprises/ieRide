@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import map from "/map.png";
 import axios from "axios";
 import { useCaptain } from "../contexts/CaptainContext";
@@ -44,6 +44,10 @@ function CaptainHomeScreen() {
     lng: null,
   });
   const [manualDriverLocation, setManualDriverLocation] = useState(null);
+  const manualDriverLocationRef = useRef(null);
+  const driverWatchRef = useRef(null);
+  const driverCoarseTimerRef = useRef(null);
+  const driverBestAccRef = useRef(Infinity);
   const [pendingSaveLocation, setPendingSaveLocation] = useState(null);
   const [userLiveLocation, setUserLiveLocation] = useState(null);
   const [routeCoords, setRouteCoords] = useState([]);
@@ -233,52 +237,143 @@ function CaptainHomeScreen() {
     }
   };
 
-  const updateLocation = () => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        async (position) => {
-          setRiderLocation({
-            ltd: position.coords.latitude,
-            lng: position.coords.longitude,
-          });
-          socket.emit("update-location-captain", {
-            userId: captain._id,
-            location: {
-              ltd: position.coords.latitude,
-              lng: position.coords.longitude,
-            },
-          });
-          try {
-            const res = await axios.get(
-              `${import.meta.env.VITE_SERVER_URL}/map/get-currency?lat=${position.coords.latitude}&lng=${position.coords.longitude}`
-            );
-            if (res.data?.currency) {
-              setCurrency(res.data.currency);
-            }
-          } catch {
-            // Keep default currency
-          }
-        },
-        (error) => {
-          console.error("Error fetching position:", error);
-          switch (error.code) {
-            case error.PERMISSION_DENIED:
-              console.error("User denied the request for Geolocation.");
-              break;
-            case error.POSITION_UNAVAILABLE:
-              console.error("Location information is unavailable.");
-              break;
-            case error.TIMEOUT:
-              console.error("The request to get user location timed out.");
-              break;
-            default:
-              console.error("An unknown error occurred.");
-          }
-        },
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
-      );
+  const clearDriverInitialGpsWatch = () => {
+    if (driverWatchRef.current != null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(driverWatchRef.current);
+      driverWatchRef.current = null;
+    }
+    if (driverCoarseTimerRef.current != null) {
+      clearTimeout(driverCoarseTimerRef.current);
+      driverCoarseTimerRef.current = null;
     }
   };
+
+  const acquireDriverExactGps = ({ notifySuccess = false, showErrors = false } = {}) => {
+    if (!navigator.geolocation) {
+      if (showErrors) {
+        showAlert("Location Unavailable", "Geolocation is not supported by your browser.", "failure");
+      }
+      return;
+    }
+    clearDriverInitialGpsWatch();
+    driverBestAccRef.current = Infinity;
+    manualDriverLocationRef.current = null;
+    setManualDriverLocation(null);
+
+    let appliedAny = false;
+    let notified = false;
+    let coarseCandidate = null;
+
+    const commitFix = async (position) => {
+      if (manualDriverLocationRef.current) {
+        clearDriverInitialGpsWatch();
+        return;
+      }
+      const { latitude, longitude, accuracy } = position.coords;
+      const acc = Number.isFinite(accuracy) && accuracy > 0 ? accuracy : 9999;
+
+      if (appliedAny && acc >= driverBestAccRef.current * 0.9 && acc > 30) {
+        return;
+      }
+      driverBestAccRef.current = Math.min(driverBestAccRef.current, acc);
+      appliedAny = true;
+
+      setRiderLocation({ ltd: latitude, lng: longitude });
+      if (captain?._id) {
+        socket.emit("update-location-captain", {
+          userId: captain._id,
+          location: { ltd: latitude, lng: longitude },
+        });
+      }
+      if (notifySuccess && !notified) {
+        notified = true;
+        showAlert("GPS Updated", "Pin moved to your exact GPS location.", "success");
+      }
+      try {
+        const res = await axios.get(
+          `${import.meta.env.VITE_SERVER_URL}/map/get-currency?lat=${latitude}&lng=${longitude}`
+        );
+        if (res.data?.currency) {
+          setCurrency(res.data.currency);
+        }
+      } catch {
+        // Keep default currency
+      }
+      if (acc <= 25) {
+        clearDriverInitialGpsWatch();
+      }
+    };
+
+    const handleFix = (position) => {
+      if (manualDriverLocationRef.current) {
+        clearDriverInitialGpsWatch();
+        return;
+      }
+      const acc =
+        Number.isFinite(position.coords.accuracy) && position.coords.accuracy > 0
+          ? position.coords.accuracy
+          : 9999;
+      if (!appliedAny && acc > 1500) {
+        if (!coarseCandidate || acc < (coarseCandidate.coords.accuracy || 99999)) {
+          coarseCandidate = position;
+        }
+        if (driverCoarseTimerRef.current == null) {
+          driverCoarseTimerRef.current = setTimeout(() => {
+            driverCoarseTimerRef.current = null;
+            if (!appliedAny && coarseCandidate && !manualDriverLocationRef.current) {
+              commitFix(coarseCandidate);
+            }
+          }, 4000);
+        }
+        return;
+      }
+      if (driverCoarseTimerRef.current != null) {
+        clearTimeout(driverCoarseTimerRef.current);
+        driverCoarseTimerRef.current = null;
+      }
+      commitFix(position);
+    };
+
+    const handleError = (err) => {
+      if (!showErrors) return;
+      if (err?.code === 1) {
+        showAlert("Location Denied", "Please allow location access to snap to your GPS position.", "failure");
+      } else {
+        showAlert(
+          "Location Unavailable",
+          "Could not get a GPS fix right now. You can drag your vehicle pin on the map instead.",
+          "failure"
+        );
+      }
+    };
+
+    driverWatchRef.current = navigator.geolocation.watchPosition(
+      handleFix,
+      (err) => {
+        if (err?.code === 1) {
+          clearDriverInitialGpsWatch();
+          handleError(err);
+          return;
+        }
+        if (!appliedAny) {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => commitFix(pos),
+            handleError,
+            { enableHighAccuracy: false, maximumAge: 0, timeout: 10000 }
+          );
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
+    );
+  };
+
+  const updateLocation = () => {
+    acquireDriverExactGps({ notifySuccess: false, showErrors: false });
+  };
+
+  useEffect(() => {
+    return () => clearDriverInitialGpsWatch();
+  }, []);
 
   const cancelRide = async () => {
     if (rideStarted || showBtn === "end-ride") {
@@ -647,6 +742,8 @@ function CaptainHomeScreen() {
     if (!pendingSaveLocation?.coords) return;
     const [lat, lng] = pendingSaveLocation.coords;
     setManualDriverLocation([lat, lng]);
+    manualDriverLocationRef.current = [lat, lng];
+    clearDriverInitialGpsWatch();
     setRiderLocation({ ltd: lat, lng });
     if (captain?._id) {
       socket.emit("update-location-captain", {
@@ -659,52 +756,7 @@ function CaptainHomeScreen() {
   };
 
   const snapDriverToGps = () => {
-    if (!navigator.geolocation) {
-      showAlert("Location Unavailable", "Geolocation is not supported by your browser.", "failure");
-      return;
-    }
-    setManualDriverLocation(null);
-
-    const onSuccess = (position) => {
-      const { latitude, longitude } = position.coords;
-      setManualDriverLocation(null);
-      setRiderLocation({ ltd: latitude, lng: longitude });
-      if (captain?._id) {
-        socket.emit("update-location-captain", {
-          userId: captain._id,
-          location: { ltd: latitude, lng: longitude },
-        });
-      }
-      showAlert("GPS Updated", "Pin moved to your exact GPS location.", "success");
-    };
-
-    const onFinalError = (err) => {
-      if (err?.code === 1) {
-        showAlert("Location Denied", "Please allow location access to snap to your GPS position.", "failure");
-      } else {
-        showAlert(
-          "Location Unavailable",
-          "Could not get a GPS fix right now. You can drag your vehicle pin on the map instead.",
-          "failure"
-        );
-      }
-    };
-
-    navigator.geolocation.getCurrentPosition(
-      onSuccess,
-      (err) => {
-        if (err?.code === 1) {
-          onFinalError(err);
-          return;
-        }
-        navigator.geolocation.getCurrentPosition(onSuccess, onFinalError, {
-          enableHighAccuracy: false,
-          maximumAge: 60000,
-          timeout: 10000,
-        });
-      },
-      { enableHighAccuracy: true, maximumAge: 10000, timeout: 12000 }
-    );
+    acquireDriverExactGps({ notifySuccess: true, showErrors: true });
   };
 
   const driverPoint =

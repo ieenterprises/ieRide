@@ -53,6 +53,10 @@ function UserHomeScreen() {
   const [pickupLocation, setPickupLocation] = useState("");
   const [pickupCoords, setPickupCoords] = useState(null);
   const [manualPickupPin, setManualPickupPin] = useState(false);
+  const manualPickupPinRef = useRef(false);
+  const bestAccuracyRef = useRef(Infinity);
+  const initialWatchRef = useRef(null);
+  const coarseTimerRef = useRef(null);
   const [destinationLocation, setDestinationLocation] = useState("");
   const [selectedVehicle, setSelectedVehicle] = useState("car");
   const [bookingFor, setBookingFor] = useState("self");
@@ -333,6 +337,7 @@ function UserHomeScreen() {
     setPickupLocation("");
     setPickupCoords(null);
     setManualPickupPin(false);
+    manualPickupPinRef.current = false;
     setDestinationLocation("");
     setSelectedVehicle("car");
     setFare({
@@ -353,104 +358,127 @@ function UserHomeScreen() {
     setRouteCoords([]);
   };
 
-  // Update Location: refine to the most accurate GPS fix available on load/refresh (max 5s) without jumping afterwards
-  const updateLocation = () => {
-    if (!navigator.geolocation) return;
-    let bestAccuracy = Infinity;
-    let resolvedAny = false;
-    let watchId = null;
-
-    const applyFix = async (position) => {
-      const { latitude, longitude, accuracy } = position.coords;
-      const acc = Number.isFinite(accuracy) ? accuracy : 9999;
-      if (resolvedAny && acc >= bestAccuracy) return;
-      bestAccuracy = acc;
-      resolvedAny = true;
-
-      setMapCenter([latitude, longitude]);
-      try {
-        const res = await axios.get(
-          `${import.meta.env.VITE_SERVER_URL}/map/get-currency?lat=${latitude}&lng=${longitude}`
-        );
-        if (res.data?.currency) {
-          setCurrency(res.data.currency);
-        }
-        setGeoContext({
-          lat: latitude,
-          lng: longitude,
-          countryCode: res.data?.countryCode || "",
-          state: res.data?.state || "",
-          city: res.data?.city || "",
-        });
-      } catch {
-        setGeoContext((prev) => ({ ...prev, lat: latitude, lng: longitude }));
-      }
-
-      if (acc <= 35 && watchId != null) {
-        navigator.geolocation.clearWatch(watchId);
-        watchId = null;
-      }
-    };
-
-    watchId = navigator.geolocation.watchPosition(
-      applyFix,
-      () => {
-        if (!resolvedAny) {
-          navigator.geolocation.getCurrentPosition(
-            applyFix,
-            (err) => console.error("Error fetching position:", err),
-            { enableHighAccuracy: false, maximumAge: 0, timeout: 10000 }
-          );
-        }
-      },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 }
-    );
-
-    setTimeout(() => {
-      if (watchId != null) {
-        navigator.geolocation.clearWatch(watchId);
-        watchId = null;
-      }
-    }, 5000);
+  const clearInitialGpsWatch = () => {
+    if (initialWatchRef.current != null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(initialWatchRef.current);
+      initialWatchRef.current = null;
+    }
+    if (coarseTimerRef.current != null) {
+      clearTimeout(coarseTimerRef.current);
+      coarseTimerRef.current = null;
+    }
   };
 
-  const useCurrentLocationAsPickup = () => {
+  // Pinpoint Rider GPS on sign-in/load/refresh & GPS snap: rejects coarse IP centroids while waiting for real GPS/Wi-Fi, locks onto sharpest fix, and auto-fills pickup
+  const acquireExactGpsLocation = ({ showErrors = false } = {}) => {
     if (!navigator.geolocation) {
-      showAlert("Location Unavailable", "Geolocation is not supported by your browser.", "failure");
+      if (showErrors) {
+        showAlert("Location Unavailable", "Geolocation is not supported by your browser.", "failure");
+      }
       return;
     }
-    setLocatingPickup(true);
-    setManualPickupPin(false);
 
-    const onGeoSuccess = async (position) => {
-      const { latitude, longitude } = position.coords;
+    clearInitialGpsWatch();
+    bestAccuracyRef.current = Infinity;
+    manualPickupPinRef.current = false;
+    setManualPickupPin(false);
+    if (showErrors) setLocatingPickup(true);
+
+    let appliedAny = false;
+    let coarseCandidate = null;
+
+    const commitPosition = async (position) => {
+      if (manualPickupPinRef.current) {
+        clearInitialGpsWatch();
+        setLocatingPickup(false);
+        return;
+      }
+      const { latitude, longitude, accuracy } = position.coords;
+      const acc = Number.isFinite(accuracy) && accuracy > 0 ? accuracy : 9999;
+
+      // Never jump backwards to a worse-accuracy fix once a position is applied
+      if (appliedAny && acc >= bestAccuracyRef.current * 0.9 && acc > 30) {
+        return;
+      }
+      bestAccuracyRef.current = Math.min(bestAccuracyRef.current, acc);
+      appliedAny = true;
+
       setMapCenter([latitude, longitude]);
       setPickupCoords([latitude, longitude]);
+
       try {
         const res = await axios.get(
           `${import.meta.env.VITE_SERVER_URL}/map/reverse-geocode?lat=${latitude}&lng=${longitude}`
         );
-        setPickupLocation(res.data?.address || `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
-        if (res.data?.currency) {
-          setCurrency(res.data.currency);
+        if (!manualPickupPinRef.current) {
+          if (res.data?.address) {
+            setPickupLocation(res.data.address);
+          } else {
+            setPickupLocation(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+          }
+          if (res.data?.currency) {
+            setCurrency(res.data.currency);
+          }
+          setGeoContext({
+            lat: latitude,
+            lng: longitude,
+            countryCode: res.data?.countryCode || "",
+            state: res.data?.state || "",
+            city: res.data?.city || "",
+          });
+          if (showErrors) setLocationSuggestion([]);
         }
-        setGeoContext({
-          lat: latitude,
-          lng: longitude,
-          countryCode: res.data?.countryCode || "",
-          state: res.data?.state || "",
-          city: res.data?.city || "",
-        });
-        setLocationSuggestion([]);
       } catch {
-        setPickupLocation(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+        if (!manualPickupPinRef.current) {
+          setPickupLocation(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+          setGeoContext((prev) => ({ ...prev, lat: latitude, lng: longitude }));
+        }
       } finally {
         setLocatingPickup(false);
       }
+
+      // Stop watching once we lock onto a true street-level GPS pinpoint
+      if (acc <= 25) {
+        clearInitialGpsWatch();
+      }
     };
 
-    const onGeoFinalError = (err) => {
+    const handleIncomingFix = (position) => {
+      if (manualPickupPinRef.current) {
+        clearInitialGpsWatch();
+        return;
+      }
+      const acc =
+        Number.isFinite(position.coords.accuracy) && position.coords.accuracy > 0
+          ? position.coords.accuracy
+          : 9999;
+
+      // Hold off coarse city-centroid IP guesses (>1500m, e.g. ISP hub) for 4s so real Wi-Fi/GPS pinpoint arrives first
+      if (!appliedAny && acc > 1500) {
+        if (!coarseCandidate || acc < (coarseCandidate.coords.accuracy || 99999)) {
+          coarseCandidate = position;
+        }
+        if (coarseTimerRef.current == null) {
+          coarseTimerRef.current = setTimeout(() => {
+            coarseTimerRef.current = null;
+            if (!appliedAny && coarseCandidate && !manualPickupPinRef.current) {
+              commitPosition(coarseCandidate);
+            }
+          }, 4000);
+        }
+        return;
+      }
+
+      if (coarseTimerRef.current != null) {
+        clearTimeout(coarseTimerRef.current);
+        coarseTimerRef.current = null;
+      }
+      commitPosition(position);
+    };
+
+    const handleFinalError = (err) => {
       setLocatingPickup(false);
+      if (!showErrors) return;
       if (err?.code === 1) {
         showAlert("Location Denied", "Please allow location access in your browser to use GPS.", "failure");
       } else {
@@ -462,27 +490,38 @@ function UserHomeScreen() {
       }
     };
 
-    navigator.geolocation.getCurrentPosition(
-      onGeoSuccess,
+    initialWatchRef.current = navigator.geolocation.watchPosition(
+      handleIncomingFix,
       (err) => {
         if (err?.code === 1) {
-          onGeoFinalError(err);
+          clearInitialGpsWatch();
+          handleFinalError(err);
           return;
         }
-        // Retry with standard/network accuracy if high-accuracy GPS times out or is unavailable
-        navigator.geolocation.getCurrentPosition(onGeoSuccess, onGeoFinalError, {
-          enableHighAccuracy: false,
-          maximumAge: 0,
-          timeout: 10000,
-        });
+        if (!appliedAny) {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => commitPosition(pos),
+            handleFinalError,
+            { enableHighAccuracy: false, maximumAge: 0, timeout: 10000 }
+          );
+        }
       },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
     );
   };
 
-  // Update Location
+  const updateLocation = () => {
+    acquireExactGpsLocation({ showErrors: false });
+  };
+
+  const useCurrentLocationAsPickup = () => {
+    acquireExactGpsLocation({ showErrors: true });
+  };
+
+  // Update Location on mount and clean up watch on unmount
   useEffect(() => {
     updateLocation();
+    return () => clearInitialGpsWatch();
   }, []);
 
   // Socket Events
@@ -643,40 +682,52 @@ function UserHomeScreen() {
     }
   };
 
-  // Get ride details
+  // Get ride details (only restore if an active/confirmed ride is actually in progress)
   useEffect(() => {
     const storedRideDetails = localStorage.getItem("rideDetails");
     const storedPanelDetails = localStorage.getItem("panelDetails");
 
     if (storedRideDetails) {
-      const ride = JSON.parse(storedRideDetails);
-      setPickupLocation(ride.pickup);
-      setDestinationLocation(ride.destination);
-      setSelectedVehicle(ride.vehicleType);
-      setFare(ride.fare);
-      setConfirmedRideData(ride.confirmedRideData);
-      if (ride.rideStarted || ride.confirmedRideData?.status === "ongoing") {
-        setRideStarted(true);
+      try {
+        const ride = JSON.parse(storedRideDetails);
+        const hasActiveRide = Boolean(ride?.confirmedRideData?._id || ride?._id);
+        if (hasActiveRide) {
+          setPickupLocation(ride.pickup || "");
+          setDestinationLocation(ride.destination || "");
+          setSelectedVehicle(ride.vehicleType || "car");
+          if (ride.fare) setFare(ride.fare);
+          setConfirmedRideData(ride.confirmedRideData || null);
+          if (ride.rideStarted || ride.confirmedRideData?.status === "ongoing") {
+            setRideStarted(true);
+          }
+          if (Array.isArray(ride.pickupCoords) && ride.pickupCoords.length === 2) {
+            setPickupCoords(ride.pickupCoords);
+          }
+          if (Array.isArray(ride.routeCoords) && ride.routeCoords.length > 0) {
+            setRouteCoords(ride.routeCoords);
+          }
+          if (storedPanelDetails) {
+            const panels = JSON.parse(storedPanelDetails);
+            setShowFindTripPanel(panels.showFindTripPanel);
+            setShowSelectVehiclePanel(panels.showSelectVehiclePanel);
+            setShowRideDetailsPanel(panels.showRideDetailsPanel);
+          }
+        } else {
+          localStorage.removeItem("rideDetails");
+          localStorage.removeItem("panelDetails");
+        }
+      } catch {
+        localStorage.removeItem("rideDetails");
+        localStorage.removeItem("panelDetails");
       }
-      if (Array.isArray(ride.pickupCoords) && ride.pickupCoords.length === 2) {
-        setPickupCoords(ride.pickupCoords);
-      }
-      if (Array.isArray(ride.routeCoords) && ride.routeCoords.length > 0) {
-        setRouteCoords(ride.routeCoords);
-      }
-    }
-
-    if (storedPanelDetails) {
-      const panels = JSON.parse(storedPanelDetails);
-      setShowFindTripPanel(panels.showFindTripPanel);
-      setShowSelectVehiclePanel(panels.showSelectVehiclePanel);
-      setShowRideDetailsPanel(panels.showRideDetailsPanel);
     }
   }, []);
 
-  // Store Ride Details
+  // Store Ride Details only when a ride is active
   useEffect(() => {
+    if (!activeRideId && !confirmedRideData?._id) return;
     const rideData = {
+      _id: activeRideId || confirmedRideData?._id || null,
       pickup: pickupLocation,
       destination: destinationLocation,
       vehicleType: selectedVehicle,
@@ -688,6 +739,7 @@ function UserHomeScreen() {
     };
     localStorage.setItem("rideDetails", JSON.stringify(rideData));
   }, [
+    activeRideId,
     pickupLocation,
     destinationLocation,
     selectedVehicle,
@@ -807,6 +859,8 @@ function UserHomeScreen() {
   const applyPinToPickup = async (coords) => {
     if (!Array.isArray(coords) || coords.length < 2) return;
     const [lat, lng] = coords;
+    manualPickupPinRef.current = true;
+    clearInitialGpsWatch();
     setManualPickupPin(true);
     setMapCenter([lat, lng]);
     setPickupCoords([lat, lng]);
@@ -834,6 +888,8 @@ function UserHomeScreen() {
 
   const handleSelectSearchedPickup = async (address) => {
     setPickupLocation(address);
+    manualPickupPinRef.current = true;
+    clearInitialGpsWatch();
     setManualPickupPin(true);
     try {
       const res = await axios.get(

@@ -219,6 +219,7 @@ function GoogleRideMap({
   const destOverlayRef = useRef(null);
   const carOverlayRef = useRef(null);
   const userOverlayRef = useRef(null);
+  const hasCenteredRef = useRef(false);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -234,14 +235,18 @@ function GoogleRideMap({
       .then((maps) => {
         if (cancelled || !containerRef.current || mapRef.current) return;
         mapsApiRef.current = maps;
-        const initialCenter =
-          Array.isArray(center) && center[0] != null && center[1] != null
-            ? { lat: center[0], lng: center[1] }
-            : { lat: 4.8067, lng: 7.0378 };
+        const hasValidCenter =
+          Array.isArray(center) && center[0] != null && center[1] != null;
+        if (hasValidCenter) {
+          hasCenteredRef.current = true;
+        }
+        const initialCenter = hasValidCenter
+          ? { lat: center[0], lng: center[1] }
+          : { lat: 4.8067, lng: 7.0378 };
 
         mapRef.current = new maps.Map(containerRef.current, {
           center: initialCenter,
-          zoom: 15,
+          zoom: hasValidCenter ? 16 : 15,
           disableDefaultUI: true,
           gestureHandling: "greedy",
           clickableIcons: false,
@@ -261,7 +266,13 @@ function GoogleRideMap({
     const map = mapRef.current;
     if (!ready || !map || routeCoords.length > 0) return;
     if (Array.isArray(center) && center[0] != null && center[1] != null) {
-      map.panTo({ lat: center[0], lng: center[1] });
+      if (!hasCenteredRef.current) {
+        hasCenteredRef.current = true;
+        map.setCenter({ lat: center[0], lng: center[1] });
+        map.setZoom(16);
+      } else {
+        map.panTo({ lat: center[0], lng: center[1] });
+      }
     }
   }, [ready, center, routeCoords.length]);
 
