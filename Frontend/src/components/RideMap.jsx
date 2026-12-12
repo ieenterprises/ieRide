@@ -272,6 +272,9 @@ function GoogleRideMap({
         map.setZoom(16);
       } else {
         map.panTo({ lat: center[0], lng: center[1] });
+        if (map.getZoom() < 15) {
+          map.setZoom(16);
+        }
       }
     }
   }, [ready, center, routeCoords.length]);

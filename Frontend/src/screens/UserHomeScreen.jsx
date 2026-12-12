@@ -67,6 +67,7 @@ function UserHomeScreen() {
   const bestAccuracyRef = useRef(Infinity);
   const initialWatchRef = useRef(null);
   const coarseTimerRef = useRef(null);
+  const locationReqIdRef = useRef(0);
   const [destinationLocation, setDestinationLocation] = useState("");
   const [selectedVehicle, setSelectedVehicle] = useState("car");
   const [bookingFor, setBookingFor] = useState("self");
@@ -389,14 +390,49 @@ function UserHomeScreen() {
     }
 
     clearInitialGpsWatch();
+    const reqId = ++locationReqIdRef.current;
     bestAccuracyRef.current = Infinity;
     manualPickupPinRef.current = false;
     setManualPickupPin(false);
+    if (!confirmedRideData?._id && routeCoords.length > 0) {
+      setRouteCoords([]);
+    }
     if (showErrors) setLocatingPickup(true);
 
-    const hasExistingAccuratePin = Boolean(getLastAccurateGps() || (Array.isArray(mapCenter) && !isCoarseIpFix(mapCenter[0], mapCenter[1], 25)));
+    const cachedAccurate = getLastAccurateGps();
+    const hasExistingAccuratePin = Boolean(
+      cachedAccurate ||
+        (Array.isArray(mapCenter) && !isCoarseIpFix(mapCenter[0], mapCenter[1], 25))
+    );
     let appliedAccurateInRun = false;
     let coarseCandidate = null;
+
+    // When user clicks the GPS button after moving/dragging the pin, snap back immediately to their verified GPS pinpoint while refreshing live coordinates
+    if (showErrors && cachedAccurate) {
+      setMapCenter([cachedAccurate.lat, cachedAccurate.lng]);
+      setPickupCoords([cachedAccurate.lat, cachedAccurate.lng]);
+      if (cachedAccurate.address) {
+        setPickupLocation(cachedAccurate.address);
+        setLocationSuggestion([]);
+      } else {
+        axios
+          .get(
+            `${import.meta.env.VITE_SERVER_URL}/map/reverse-geocode?lat=${cachedAccurate.lat}&lng=${cachedAccurate.lng}`
+          )
+          .then((res) => {
+            if (!manualPickupPinRef.current && res.data?.address) {
+              setPickupLocation(res.data.address);
+              saveAccurateGps(
+                cachedAccurate.lat,
+                cachedAccurate.lng,
+                cachedAccurate.accuracy ?? 50,
+                res.data.address
+              );
+            }
+          })
+          .catch(() => {});
+      }
+    }
 
     const commitPosition = async (position, isVerifiedAccurate = true) => {
       if (manualPickupPinRef.current) {
@@ -424,7 +460,7 @@ function UserHomeScreen() {
         const res = await axios.get(
           `${import.meta.env.VITE_SERVER_URL}/map/reverse-geocode?lat=${latitude}&lng=${longitude}`
         );
-        if (!manualPickupPinRef.current) {
+        if (!manualPickupPinRef.current && reqId === locationReqIdRef.current) {
           const resolvedAddr =
             res.data?.address || `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
           setPickupLocation(resolvedAddr);
@@ -506,7 +542,7 @@ function UserHomeScreen() {
       }
     };
 
-    // Parallel Query 1: Network/Wi-Fi BSSID positioning (resolves in <1s on laptops/desktops to exact street Wi-Fi APs)
+    // Parallel Query 1: Network/Wi-Fi BSSID positioning (full 20s timeout so cold Windows Wi-Fi scans never time out silently)
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         if (!isCoarseIpFix(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy)) {
@@ -514,7 +550,7 @@ function UserHomeScreen() {
         }
       },
       () => {},
-      { enableHighAccuracy: false, maximumAge: 15000, timeout: 6000 }
+      { enableHighAccuracy: false, maximumAge: showErrors ? 5000 : 30000, timeout: 20000 }
     );
 
     // Parallel Query 2: Hardware GPS / high-accuracy positioning (resolves to <25m on phones or upgrades Wi-Fi fix)
@@ -525,13 +561,13 @@ function UserHomeScreen() {
         }
       },
       () => {},
-      { enableHighAccuracy: true, maximumAge: 15000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: showErrors ? 5000 : 30000, timeout: 20000 }
     );
 
     if (showErrors && hasExistingAccuratePin) {
       setTimeout(() => {
         setLocatingPickup(false);
-      }, 6000);
+      }, cachedAccurate ? 1200 : 8000);
     }
 
     initialWatchRef.current = navigator.geolocation.watchPosition(
@@ -542,21 +578,28 @@ function UserHomeScreen() {
           handleFinalError(err);
           return;
         }
-        if (!appliedAccurateInRun && !hasExistingAccuratePin) {
+        if (!appliedAccurateInRun) {
           navigator.geolocation.getCurrentPosition(
-            (pos) =>
-              commitPosition(
-                pos,
-                !isCoarseIpFix(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy)
-              ),
-            handleFinalError,
-            { enableHighAccuracy: false, maximumAge: 0, timeout: 8000 }
+            (pos) => {
+              const accurate = !isCoarseIpFix(
+                pos.coords.latitude,
+                pos.coords.longitude,
+                pos.coords.accuracy
+              );
+              if (accurate || !hasExistingAccuratePin) {
+                commitPosition(pos, accurate);
+              } else {
+                setLocatingPickup(false);
+              }
+            },
+            hasExistingAccuratePin ? () => setLocatingPickup(false) : handleFinalError,
+            { enableHighAccuracy: false, maximumAge: 0, timeout: 15000 }
           );
         } else {
           setLocatingPickup(false);
         }
       },
-      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+      { enableHighAccuracy: true, maximumAge: showErrors ? 5000 : 15000, timeout: 20000 }
     );
   };
 
@@ -910,6 +953,7 @@ function UserHomeScreen() {
   const applyPinToPickup = async (coords) => {
     if (!Array.isArray(coords) || coords.length < 2) return;
     const [lat, lng] = coords;
+    const reqId = ++locationReqIdRef.current;
     manualPickupPinRef.current = true;
     clearInitialGpsWatch();
     setManualPickupPin(true);
@@ -920,6 +964,7 @@ function UserHomeScreen() {
       const res = await axios.get(
         `${import.meta.env.VITE_SERVER_URL}/map/reverse-geocode?lat=${lat}&lng=${lng}`
       );
+      if (reqId !== locationReqIdRef.current) return;
       setPickupLocation(res.data?.address || `${lat.toFixed(5)}, ${lng.toFixed(5)}`);
       if (res.data?.currency) setCurrency(res.data.currency);
       setGeoContext({

@@ -266,8 +266,9 @@ function CaptainHomeScreen() {
     manualDriverLocationRef.current = null;
     setManualDriverLocation(null);
 
+    const cachedAccurate = getLastAccurateGps();
     const hasExistingAccuratePin = Boolean(
-      getLastAccurateGps() ||
+      cachedAccurate ||
         (riderLocation.ltd != null &&
           riderLocation.lng != null &&
           !isCoarseIpFix(riderLocation.ltd, riderLocation.lng, 25))
@@ -275,6 +276,18 @@ function CaptainHomeScreen() {
     let appliedAccurateInRun = false;
     let notified = false;
     let coarseCandidate = null;
+
+    if (notifySuccess && cachedAccurate) {
+      setRiderLocation({ ltd: cachedAccurate.lat, lng: cachedAccurate.lng });
+      if (captain?._id) {
+        socket.emit("update-location-captain", {
+          userId: captain._id,
+          location: { ltd: cachedAccurate.lat, lng: cachedAccurate.lng },
+        });
+      }
+      notified = true;
+      showAlert("GPS Updated", "Pin moved to your exact GPS location.", "success");
+    }
 
     const commitFix = async (position, isVerifiedAccurate = true) => {
       if (manualDriverLocationRef.current) {
@@ -371,7 +384,7 @@ function CaptainHomeScreen() {
         }
       },
       () => {},
-      { enableHighAccuracy: false, maximumAge: 15000, timeout: 6000 }
+      { enableHighAccuracy: false, maximumAge: showErrors ? 5000 : 30000, timeout: 20000 }
     );
 
     navigator.geolocation.getCurrentPosition(
@@ -381,7 +394,7 @@ function CaptainHomeScreen() {
         }
       },
       () => {},
-      { enableHighAccuracy: true, maximumAge: 15000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: showErrors ? 5000 : 30000, timeout: 20000 }
     );
 
     driverWatchRef.current = navigator.geolocation.watchPosition(
@@ -392,19 +405,24 @@ function CaptainHomeScreen() {
           handleError(err);
           return;
         }
-        if (!appliedAccurateInRun && !hasExistingAccuratePin) {
+        if (!appliedAccurateInRun) {
           navigator.geolocation.getCurrentPosition(
-            (pos) =>
-              commitFix(
-                pos,
-                !isCoarseIpFix(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy)
-              ),
-            handleError,
-            { enableHighAccuracy: false, maximumAge: 0, timeout: 8000 }
+            (pos) => {
+              const accurate = !isCoarseIpFix(
+                pos.coords.latitude,
+                pos.coords.longitude,
+                pos.coords.accuracy
+              );
+              if (accurate || !hasExistingAccuratePin) {
+                commitFix(pos, accurate);
+              }
+            },
+            hasExistingAccuratePin ? () => {} : handleError,
+            { enableHighAccuracy: false, maximumAge: 0, timeout: 15000 }
           );
         }
       },
-      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+      { enableHighAccuracy: true, maximumAge: showErrors ? 5000 : 15000, timeout: 20000 }
     );
   };
 
