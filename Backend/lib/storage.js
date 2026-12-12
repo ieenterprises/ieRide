@@ -27,7 +27,7 @@ async function saveFile(filename, buffer, contentType = "application/octet-strea
     const bucket = admin.storage().bucket();
     const file = bucket.file(`uploads/${safeName}`);
     await file.save(buffer, { contentType });
-    return { provider: "firebase", path: `uploads/${safeName}` };
+    return { provider: "firebase", path: `uploads/${safeName}`, filename: safeName };
   }
 
   const dir = ensureUploadDir();

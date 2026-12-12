@@ -15,6 +15,8 @@ import axios from "axios";
 import { Link, useNavigate } from "react-router-dom";
 import Console from "../utils/console";
 import { resolveAssetUrl } from "../utils/fileUpload";
+import { useUser } from "../contexts/UserContext";
+import { useCaptain } from "../contexts/CaptainContext";
 
 function Sidebar() {
   const isCaptain = window.location.pathname.startsWith("/captain");
@@ -23,13 +25,29 @@ function Sidebar() {
   const token = localStorage.getItem(tokenKey);
   const [showSidebar, setShowSidebar] = useState(false);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
+  const [imgError, setImgError] = useState(false);
 
+  const { user } = useUser();
+  const { captain } = useCaptain();
   const [newUser, setNewUser] = useState({});
 
   useEffect(() => {
-    const userData = JSON.parse(localStorage.getItem(userDataKey));
-    setNewUser(userData);
-  }, []);
+    try {
+      const stored = JSON.parse(localStorage.getItem(userDataKey));
+      const liveData = isCaptain ? captain : user;
+      if (liveData && liveData.email) {
+        setNewUser({
+          type: isCaptain ? "captain" : "user",
+          data: { ...(stored?.data || {}), ...liveData },
+        });
+      } else if (stored) {
+        setNewUser(stored);
+      }
+      setImgError(false);
+    } catch {
+      // Ignore malformed storage
+    }
+  }, [user, captain, isCaptain, userDataKey, showSidebar]);
 
   const navigate = useNavigate();
 
@@ -97,12 +115,17 @@ function Sidebar() {
 
           <div className="mt-4">
             <div className="my-2 select-none rounded-full w-16 h-16 bg-blue-400 mx-auto flex items-center justify-center overflow-hidden">
-              {profileImgUrl ? (
-                <img src={profileImgUrl} alt="Profile" className="w-full h-full object-cover" />
+              {profileImgUrl && !imgError ? (
+                <img
+                  src={profileImgUrl}
+                  alt="Profile"
+                  onError={() => setImgError(true)}
+                  className="w-full h-full object-cover"
+                />
               ) : (
                 <h1 className="text-2xl text-white">
-                  {newUser?.data?.fullname?.firstname[0]}
-                  {newUser?.data?.fullname?.lastname[0]}
+                  {newUser?.data?.fullname?.firstname?.[0]}
+                  {newUser?.data?.fullname?.lastname?.[0]}
                 </h1>
               )}
             </div>

@@ -209,18 +209,27 @@ function GoogleRideMap({
   onUserPinClick = null,
   etaLabel = "",
   vehicleType = "car",
+  navigationMode = false,
+  navigationRemainingCoords = null,
   onFallback,
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const mapsApiRef = useRef(null);
   const routePolylineRef = useRef(null);
+  const fadedPolylineRef = useRef(null);
   const pickupOverlayRef = useRef(null);
   const destOverlayRef = useRef(null);
   const carOverlayRef = useRef(null);
+  const carMetaRef = useRef("");
+  const carPosRef = useRef(null);
+  const carAnimRef = useRef(null);
   const userOverlayRef = useRef(null);
   const hasCenteredRef = useRef(false);
+  const navigationModeRef = useRef(navigationMode);
+  navigationModeRef.current = navigationMode;
   const [ready, setReady] = useState(false);
+  const [userPannedInNav, setUserPannedInNav] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -251,6 +260,11 @@ function GoogleRideMap({
           gestureHandling: "greedy",
           clickableIcons: false,
         });
+        mapRef.current.addListener("dragstart", () => {
+          if (navigationModeRef.current) {
+            setUserPannedInNav(true);
+          }
+        });
         setReady(true);
       })
       .catch(() => {
@@ -264,7 +278,7 @@ function GoogleRideMap({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!ready || !map || routeCoords.length > 0) return;
+    if (!ready || !map || routeCoords.length > 0 || navigationMode) return;
     if (Array.isArray(center) && center[0] != null && center[1] != null) {
       if (!hasCenteredRef.current) {
         hasCenteredRef.current = true;
@@ -277,7 +291,52 @@ function GoogleRideMap({
         }
       }
     }
-  }, [ready, center, routeCoords.length]);
+  }, [ready, center, routeCoords.length, navigationMode]);
+
+  // Bolt-style Street Navigation Camera: zoom into street level (zoom 18, tilt 45) once ride starts and follow moving 3D vehicle
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+
+    if (!navigationMode) {
+      setUserPannedInNav(false);
+      if (typeof map.setTilt === "function") {
+        map.setTilt(0);
+      }
+      return;
+    }
+
+    setUserPannedInNav(false);
+    const focus =
+      Array.isArray(driverLocation) && driverLocation[0] != null && driverLocation[1] != null
+        ? driverLocation
+        : Array.isArray(routeCoords[0])
+        ? routeCoords[0]
+        : null;
+
+    if (focus) {
+      map.setCenter({ lat: focus[0], lng: focus[1] });
+      map.setZoom(18);
+      if (typeof map.setTilt === "function") {
+        map.setTilt(45);
+      }
+    }
+  }, [ready, navigationMode]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map || !navigationMode || userPannedInNav) return;
+    if (
+      Array.isArray(driverLocation) &&
+      driverLocation[0] != null &&
+      driverLocation[1] != null
+    ) {
+      map.panTo({ lat: driverLocation[0], lng: driverLocation[1] });
+      if ((map.getZoom() || 16) < 17) {
+        map.setZoom(18);
+      }
+    }
+  }, [ready, navigationMode, userPannedInNav, driverLocation]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -287,6 +346,10 @@ function GoogleRideMap({
     if (routePolylineRef.current) {
       routePolylineRef.current.setMap(null);
       routePolylineRef.current = null;
+    }
+    if (fadedPolylineRef.current) {
+      fadedPolylineRef.current.setMap(null);
+      fadedPolylineRef.current = null;
     }
     if (pickupOverlayRef.current) {
       pickupOverlayRef.current.setMap(null);
@@ -299,54 +362,138 @@ function GoogleRideMap({
 
     if (!Array.isArray(routeCoords) || routeCoords.length < 2) return;
 
-    const path = routeCoords.map(([lat, lng]) => ({ lat, lng }));
+    const fullPath = routeCoords.map(([lat, lng]) => ({ lat, lng }));
+    if (navigationMode) {
+      const bgPoly = new maps.Polyline({
+        path: fullPath,
+        geodesic: true,
+        strokeColor: "#94a3b8",
+        strokeOpacity: 0.4,
+        strokeWeight: 5,
+      });
+      bgPoly.setMap(map);
+      fadedPolylineRef.current = bgPoly;
+    }
+
+    const activeCoords =
+      navigationMode &&
+      Array.isArray(navigationRemainingCoords) &&
+      navigationRemainingCoords.length >= 2
+        ? navigationRemainingCoords
+        : routeCoords;
+    const activePath = activeCoords.map(([lat, lng]) => ({ lat, lng }));
+
     const polyline = new maps.Polyline({
-      path,
+      path: activePath,
       geodesic: true,
-      strokeColor: "#111827",
-      strokeOpacity: 0.9,
-      strokeWeight: 5,
+      strokeColor: navigationMode ? "#059669" : "#111827",
+      strokeOpacity: 0.95,
+      strokeWeight: navigationMode ? 6 : 5,
     });
     polyline.setMap(map);
     routePolylineRef.current = polyline;
 
-    pickupOverlayRef.current = createHtmlOverlay(
-      maps,
-      map,
-      routeCoords[0],
-      `<div style="width:18px;height:18px;border-radius:50%;background:#16a34a;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4)"></div>`
-    );
+    if (!navigationMode) {
+      pickupOverlayRef.current = createHtmlOverlay(
+        maps,
+        map,
+        routeCoords[0],
+        `<div style="width:18px;height:18px;border-radius:50%;background:#16a34a;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4)"></div>`
+      );
+    }
     destOverlayRef.current = createHtmlOverlay(
       maps,
       map,
       routeCoords[routeCoords.length - 1],
-      `<div style="width:18px;height:18px;border-radius:50%;background:#dc2626;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4)"></div>`
+      `<div style="width:20px;height:20px;border-radius:50%;background:#dc2626;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.45)"></div>`
     );
 
-    const bounds = new maps.LatLngBounds();
-    path.forEach((pt) => bounds.extend(pt));
-    map.fitBounds(bounds, 56);
-  }, [ready, routeCoords]);
+    if (!navigationMode) {
+      const bounds = new maps.LatLngBounds();
+      fullPath.forEach((pt) => bounds.extend(pt));
+      map.fitBounds(bounds, 56);
+    }
+  }, [ready, routeCoords, navigationMode]);
+
+  // Dynamically trim the active remaining route polyline ahead of the moving 3D vehicle without re-fitting bounds
+  useEffect(() => {
+    if (!ready || !navigationMode || !routePolylineRef.current) return;
+    if (Array.isArray(navigationRemainingCoords) && navigationRemainingCoords.length >= 2) {
+      routePolylineRef.current.setPath(
+        navigationRemainingCoords.map(([lat, lng]) => ({ lat, lng }))
+      );
+    }
+  }, [ready, navigationMode, navigationRemainingCoords]);
 
   useEffect(() => {
     const map = mapRef.current;
     const maps = mapsApiRef.current;
     if (!ready || !map || !maps) return;
 
-    if (carOverlayRef.current) {
-      carOverlayRef.current.setMap(null);
-      carOverlayRef.current = null;
-    }
     if (
       !showDriverPin ||
       !Array.isArray(driverLocation) ||
       driverLocation[0] == null ||
       driverLocation[1] == null
     ) {
+      if (carAnimRef.current) {
+        cancelAnimationFrame(carAnimRef.current);
+        carAnimRef.current = null;
+      }
+      if (carOverlayRef.current) {
+        carOverlayRef.current.setMap(null);
+        carOverlayRef.current = null;
+      }
+      carMetaRef.current = "";
+      carPosRef.current = null;
       return;
     }
 
     const imgSrc = vehicleImage[vehicleType] || "/car-pin.png";
+    const metaKey = `${imgSrc}|${etaLabel}|${Boolean(draggableDriverPin)}|${Boolean(navigationMode)}`;
+
+    // Smoothly glide existing 3D vehicle overlay along the street instead of jumping
+    if (carOverlayRef.current && carMetaRef.current === metaKey && !draggableDriverPin) {
+      const fromPos = carPosRef.current || driverLocation;
+      const toPos = [driverLocation[0], driverLocation[1]];
+      if (carAnimRef.current) {
+        cancelAnimationFrame(carAnimRef.current);
+        carAnimRef.current = null;
+      }
+      const distDeg = Math.hypot(toPos[0] - fromPos[0], toPos[1] - fromPos[1]);
+      if (distDeg < 0.000005 || distDeg > 0.03) {
+        carPosRef.current = toPos;
+        carOverlayRef.current.updatePosition(toPos);
+      } else {
+        const startTs = performance.now();
+        const durationMs = 680;
+        const stepAnim = (now) => {
+          const t = Math.min(1, (now - startTs) / durationMs);
+          const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+          const cur = [
+            fromPos[0] + (toPos[0] - fromPos[0]) * eased,
+            fromPos[1] + (toPos[1] - fromPos[1]) * eased,
+          ];
+          carPosRef.current = cur;
+          if (carOverlayRef.current) {
+            carOverlayRef.current.updatePosition(cur);
+          }
+          if (t < 1) {
+            carAnimRef.current = requestAnimationFrame(stepAnim);
+          } else {
+            carAnimRef.current = null;
+          }
+        };
+        carAnimRef.current = requestAnimationFrame(stepAnim);
+      }
+      return;
+    }
+
+    if (carOverlayRef.current) {
+      carOverlayRef.current.setMap(null);
+      carOverlayRef.current = null;
+    }
+
     const bubbleHtml = etaLabel
       ? `<div style="position:relative;background:#111827;color:#fff;font-size:11px;font-weight:700;padding:3px 8px;border-radius:9999px;white-space:nowrap;box-shadow:0 3px 8px rgba(0,0,0,0.35);margin-bottom:4px;">
           ${etaLabel}
@@ -354,19 +501,36 @@ function GoogleRideMap({
         </div>`
       : "";
 
+    const carSize = navigationMode ? 54 : 44;
+    const navHalo = navigationMode
+      ? `<div style="position:absolute;bottom:2px;width:48px;height:48px;border-radius:50%;background:radial-gradient(circle, rgba(16,185,129,0.35) 0%, rgba(16,185,129,0) 72%);pointer-events:none;"></div>`
+      : "";
+
+    carMetaRef.current = metaKey;
+    carPosRef.current = [driverLocation[0], driverLocation[1]];
     carOverlayRef.current = createHtmlOverlay(
       maps,
       map,
       driverLocation,
-      `<div style="display:flex;flex-direction:column;align-items:center;">
+      `<div style="position:relative;display:flex;flex-direction:column;align-items:center;">
         ${bubbleHtml}
-        <img src="${imgSrc}" style="width:44px;height:44px;object-fit:contain;filter:drop-shadow(0 5px 6px rgba(0,0,0,0.45));pointer-events:none;" />
+        ${navHalo}
+        <img src="${imgSrc}" style="position:relative;width:${carSize}px;height:${carSize}px;object-fit:contain;filter:drop-shadow(0 6px 8px rgba(0,0,0,0.5));pointer-events:none;" />
       </div>`,
       { x: 0.5, y: etaLabel ? 0.72 : 0.5 },
       null,
       draggableDriverPin && onDriverLocationDragEnd ? onDriverLocationDragEnd : null
     );
-  }, [ready, driverLocation, showDriverPin, draggableDriverPin, onDriverLocationDragEnd, etaLabel, vehicleType]);
+  }, [
+    ready,
+    driverLocation,
+    showDriverPin,
+    draggableDriverPin,
+    onDriverLocationDragEnd,
+    etaLabel,
+    vehicleType,
+    navigationMode,
+  ]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -400,7 +564,34 @@ function GoogleRideMap({
     );
   }, [ready, userLocation, showUserPin, draggableUserPin, onUserLocationDragEnd, userPinLabel, onUserPinClick]);
 
-  return <div ref={containerRef} className="w-full h-full z-0" />;
+  return (
+    <div className="relative w-full h-full">
+      <div ref={containerRef} className="w-full h-full z-0" />
+      {navigationMode && userPannedInNav && (
+        <button
+          type="button"
+          onClick={() => {
+            setUserPannedInNav(false);
+            if (
+              mapRef.current &&
+              Array.isArray(driverLocation) &&
+              driverLocation[0] != null &&
+              driverLocation[1] != null
+            ) {
+              mapRef.current.panTo({ lat: driverLocation[0], lng: driverLocation[1] });
+              mapRef.current.setZoom(18);
+              if (typeof mapRef.current.setTilt === "function") {
+                mapRef.current.setTilt(45);
+              }
+            }
+          }}
+          className="absolute bottom-44 right-3 z-20 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-3.5 py-2 rounded-full shadow-lg cursor-pointer"
+        >
+          Re-center Street View
+        </button>
+      )}
+    </div>
+  );
 }
 
 function LeafletRideMap({

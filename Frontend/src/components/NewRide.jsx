@@ -17,6 +17,7 @@ const PaymentIcon = ({ method, size = 18 }) => {
   return <Banknote size={size} />;
 };
 import Button from "./Button";
+import { resolveAssetUrl } from "../utils/fileUpload";
 
 function PendingRideCard({
   ride,
@@ -45,9 +46,19 @@ function PendingRideCard({
     <div className="border rounded-xl p-3 bg-zinc-50 space-y-2">
       <div className="flex justify-between items-center">
         <div className="flex items-center gap-2.5">
-          <div className="select-none rounded-full w-9 h-9 bg-green-500 flex items-center justify-center text-white text-sm font-semibold">
-            {ride?.user?.fullname?.firstname?.[0]}
-            {ride?.user?.fullname?.lastname?.[0]}
+          <div className="select-none rounded-full w-10 h-10 bg-green-500 flex items-center justify-center text-white text-sm font-semibold overflow-hidden shrink-0">
+            {ride?.user?.profileImage ? (
+              <img
+                src={resolveAssetUrl(ride.user.profileImage)}
+                alt={ride?.user?.fullname?.firstname || "Rider"}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <>
+                {ride?.user?.fullname?.firstname?.[0]}
+                {ride?.user?.fullname?.lastname?.[0]}
+              </>
+            )}
           </div>
           <div>
             <h2 className="text-sm font-semibold leading-5">
@@ -245,11 +256,19 @@ function NewRide({
         <div>
           <div className="flex justify-between items-center pb-4 pt-2">
             <div className="flex items-center gap-3">
-              <div className="my-2 select-none rounded-full w-10 h-10 bg-green-500 mx-auto flex items-center justify-center">
-                <h1 className="text-lg text-white">
-                  {rideData?.user?.fullname?.firstname?.[0]}
-                  {rideData?.user?.fullname?.lastname?.[0]}
-                </h1>
+              <div className="my-2 select-none rounded-full w-11 h-11 bg-green-500 mx-auto flex items-center justify-center overflow-hidden shrink-0">
+                {rideData?.user?.profileImage ? (
+                  <img
+                    src={resolveAssetUrl(rideData.user.profileImage)}
+                    alt={rideData?.user?.fullname?.firstname || "Rider"}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <h1 className="text-lg text-white">
+                    {rideData?.user?.fullname?.firstname?.[0]}
+                    {rideData?.user?.fullname?.lastname?.[0]}
+                  </h1>
+                )}
               </div>
 
               <div>

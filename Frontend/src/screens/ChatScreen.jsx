@@ -4,6 +4,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { SocketDataContext } from "../contexts/SocketContext";
 import Console from "../utils/console";
+import { resolveAssetUrl } from "../utils/fileUpload";
 import Loading from "./Loading";
 
 function ChatScreen() {
@@ -106,11 +107,19 @@ function ChatScreen() {
             className="cursor-pointer"
             onClick={() => navigation(-1)}
           />
-          <div className="select-none rounded-full w-10 h-10 bg-blue-600 flex items-center justify-center">
-            <h1 className="text-lg font-semibold text-white">
-              {userData?.fullname?.firstname[0]}
-              {userData?.fullname?.lastname[0]}
-            </h1>
+          <div className="select-none rounded-full w-10 h-10 bg-blue-600 flex items-center justify-center overflow-hidden shrink-0">
+            {userData?.profileImage ? (
+              <img
+                src={resolveAssetUrl(userData.profileImage)}
+                alt={userData?.fullname?.firstname || "Profile"}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <h1 className="text-lg font-semibold text-white">
+                {userData?.fullname?.firstname?.[0]}
+                {userData?.fullname?.lastname?.[0]}
+              </h1>
+            )}
           </div>
 
           <div>

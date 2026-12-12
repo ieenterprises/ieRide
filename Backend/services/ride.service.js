@@ -311,7 +311,8 @@ module.exports.updateUserBid = async ({ rideId, userId, fare }) => {
 };
 
 module.exports.placeDriverBid = async ({ rideId, captain, fare }) => {
-  const debtStatus = walletService.getDebtStatus(captain);
+  const captainDoc = (await captainModel.findOne({ _id: captain._id })) || captain;
+  const debtStatus = walletService.getDebtStatus(captainDoc);
   if (debtStatus.blocked) {
     throw new Error(
       `Wallet debt limit reached (${debtStatus.currency} ${debtStatus.balance}). Please top up your Driver Wallet before bidding.`
@@ -328,12 +329,15 @@ module.exports.placeDriverBid = async ({ rideId, captain, fare }) => {
   const bids = Array.isArray(ride.bids) ? [...ride.bids] : [];
   const bid = {
     captainId: String(captain._id),
-    captainName: `${captain.fullname?.firstname || ""} ${captain.fullname?.lastname || ""}`.trim(),
-    ratingAvg: captain.ratingAvg || 5.0,
-    ratingCount: captain.ratingCount || 0,
-    vehicle: captain.vehicle,
-    phone: captain.phone,
-    socketId: captain.socketId,
+    captainName: `${captainDoc.fullname?.firstname || captain.fullname?.firstname || ""} ${
+      captainDoc.fullname?.lastname || captain.fullname?.lastname || ""
+    }`.trim(),
+    profileImage: captainDoc.profileImage || captain.profileImage || "",
+    ratingAvg: captainDoc.ratingAvg ?? captain.ratingAvg ?? 5.0,
+    ratingCount: captainDoc.ratingCount ?? captain.ratingCount ?? 0,
+    vehicle: captainDoc.vehicle || captain.vehicle,
+    phone: captainDoc.phone || captain.phone,
+    socketId: captainDoc.socketId || captain.socketId,
     fare: amount,
     createdAt: new Date().toISOString(),
   };

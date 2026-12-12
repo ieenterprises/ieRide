@@ -25,6 +25,8 @@ import {
   isCoarseIpFix,
   saveAccurateGps,
 } from "../utils/geo";
+import NavigationHud from "../components/NavigationHud";
+import { computeLiveNavigationState } from "../utils/navigation";
 
 function UserHomeScreen() {
   const token = localStorage.getItem("token"); // this token is in use
@@ -49,6 +51,11 @@ function UserHomeScreen() {
     city: "",
   });
   const [routeCoords, setRouteCoords] = useState([]);
+  const [routeMeta, setRouteMeta] = useState({
+    steps: [],
+    distanceMeters: 0,
+    durationSeconds: 0,
+  });
   const [driverLocation, setDriverLocation] = useState(null);
   const [rideStarted, setRideStarted] = useState(false);
   const [currency, setCurrency] = useState({ code: "NGN", symbol: "₦" });
@@ -181,6 +188,11 @@ function UserHomeScreen() {
       }
       if (routeRes?.data?.coordinates) {
         setRouteCoords(routeRes.data.coordinates);
+        setRouteMeta({
+          steps: Array.isArray(routeRes.data.steps) ? routeRes.data.steps : [],
+          distanceMeters: Number(routeRes.data.distanceMeters || 0),
+          durationSeconds: Number(routeRes.data.durationSeconds || 0),
+        });
       }
 
       setShowFindTripPanel(false);
@@ -367,6 +379,7 @@ function UserHomeScreen() {
     setRideStarted(false);
     setDriverLocation(null);
     setRouteCoords([]);
+    setRouteMeta({ steps: [], distanceMeters: 0, durationSeconds: 0 });
   };
 
   const clearInitialGpsWatch = () => {
@@ -686,6 +699,11 @@ function UserHomeScreen() {
         );
         if (res.data?.coordinates) {
           setRouteCoords(res.data.coordinates);
+          setRouteMeta({
+            steps: Array.isArray(res.data.steps) ? res.data.steps : [],
+            distanceMeters: Number(res.data.distanceMeters || 0),
+            durationSeconds: Number(res.data.durationSeconds || 0),
+          });
           if (!driverLocation && res.data.coordinates.length > 0) {
             setDriverLocation(res.data.coordinates[0]);
           }
@@ -876,6 +894,11 @@ function UserHomeScreen() {
       .then((res) => {
         if (!cancelled && Array.isArray(res.data?.coordinates) && res.data.coordinates.length > 0) {
           setRouteCoords(res.data.coordinates);
+          setRouteMeta({
+            steps: Array.isArray(res.data.steps) ? res.data.steps : [],
+            distanceMeters: Number(res.data.distanceMeters || 0),
+            durationSeconds: Number(res.data.durationSeconds || 0),
+          });
         }
       })
       .catch(() => {});
@@ -1005,6 +1028,19 @@ function UserHomeScreen() {
       ? getEtaInfo(driverLocation, routeCoords[0])
       : null;
 
+  const navState = rideStarted
+    ? computeLiveNavigationState({
+        driverLocation,
+        routeCoords,
+        routeSteps: routeMeta.steps,
+        totalDurationSeconds: routeMeta.durationSeconds,
+        totalDistanceMeters: routeMeta.distanceMeters,
+      })
+    : null;
+
+  const activeDriverPinPos =
+    rideStarted && navState?.snappedPoint ? navState.snappedPoint : driverLocation;
+
   return (
     <div
       className="relative w-full h-dvh bg-contain overflow-hidden"
@@ -1025,18 +1061,21 @@ function UserHomeScreen() {
         onSkip={() => setRatingModal({ open: false, rideId: null, captainName: "" })}
       />
       <Sidebar />
+      {rideStarted && navState && <NavigationHud navState={navState} />}
       <div className="absolute inset-0 w-full h-full">
         <RideMap
           center={mapCenter}
           routeCoords={routeCoords}
-          driverLocation={driverLocation}
+          driverLocation={activeDriverPinPos}
           showDriverPin={Boolean(confirmedRideData)}
           userLocation={mapCenter}
-          showUserPin={Boolean(mapCenter)}
+          showUserPin={!rideStarted && Boolean(mapCenter)}
           draggableUserPin={showFindTripPanel && !confirmedRideData?._id}
           onUserLocationDragEnd={applyPinToPickup}
           userPinLabel="You"
           onUserPinClick={applyPinToPickup}
+          navigationMode={rideStarted}
+          navigationRemainingCoords={navState?.remainingCoords || null}
           etaLabel={
             etaToUser
               ? etaToUser.arrived
@@ -1044,7 +1083,7 @@ function UserHomeScreen() {
                 : `${etaToUser.minutes} min`
               : ""
           }
-          vehicleType={selectedVehicle}
+          vehicleType={confirmedRideData?.captain?.vehicle?.type || selectedVehicle}
         />
       </div>
       {/* Find a trip component */}

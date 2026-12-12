@@ -270,6 +270,59 @@ function decodePolyline(encoded) {
   return points;
 }
 
+function stripHtmlTags(str) {
+  return String(str || "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function normalizeManeuverType(rawManeuver = "", instructionText = "") {
+  const m = String(rawManeuver || "").toLowerCase();
+  const txt = String(instructionText || "").toLowerCase();
+  if (m.includes("roundabout") || m.includes("rotary") || txt.includes("roundabout")) {
+    return "roundabout";
+  }
+  if (m.includes("uturn") || m.includes("u-turn") || txt.includes("u-turn")) {
+    return "uturn";
+  }
+  if (m.includes("slight_left") || m.includes("slight left")) return "slight-left";
+  if (m.includes("slight_right") || m.includes("slight right")) return "slight-right";
+  if (m.includes("left") || txt.includes("turn left") || txt.includes("keep left")) {
+    return "turn-left";
+  }
+  if (m.includes("right") || txt.includes("turn right") || txt.includes("keep right")) {
+    return "turn-right";
+  }
+  if (m.includes("merge")) return "merge";
+  if (m.includes("arrive") || txt.includes("destination")) return "arrive";
+  return "straight";
+}
+
+function formatOsrmStepInstruction(step) {
+  const type = String(step?.maneuver?.type || "").toLowerCase();
+  const mod = String(step?.maneuver?.modifier || "").toLowerCase();
+  const exit = step?.maneuver?.exit;
+  const road = String(step?.name || step?.ref || "").trim();
+  const onto = road ? ` onto ${road}` : "";
+
+  if (type === "arrive") return "Arrive at your destination";
+  if (type === "depart") return road ? `Head along ${road}` : "Proceed to the route";
+  if (type === "roundabout" || type === "rotary" || type === "exit roundabout") {
+    const exitPart = exit ? `, take exit ${exit}` : "";
+    return `At the roundabout${exitPart}${onto}`;
+  }
+  if (mod.includes("uturn")) return `Make a U-turn${onto}`;
+  if (type === "merge") return `Merge ${mod || "ahead"}${onto}`.replace(/\s+/g, " ").trim();
+  if (mod.includes("sharp left")) return `Turn sharp left${onto}`;
+  if (mod.includes("sharp right")) return `Turn sharp right${onto}`;
+  if (mod.includes("slight left")) return `Keep left${onto}`;
+  if (mod.includes("slight right")) return `Keep right${onto}`;
+  if (mod.includes("left")) return `Turn left${onto}`;
+  if (mod.includes("right")) return `Turn right${onto}`;
+  return road ? `Continue on ${road}` : "Continue straight";
+}
+
 module.exports.getRouteGeometry = async (origin, destination, options = {}) => {
   const hasOriginCoords =
     options?.pickupLat != null &&
@@ -288,6 +341,7 @@ module.exports.getRouteGeometry = async (origin, destination, options = {}) => {
   ]);
 
   if (hasGoogleMapsKey()) {
+    // 1. Google Routes API v2 with turn-by-turn navigation steps
     try {
       const r = await axios.post(
         "https://routes.googleapis.com/directions/v2:computeRoutes",
@@ -300,19 +354,91 @@ module.exports.getRouteGeometry = async (origin, destination, options = {}) => {
           headers: {
             "Content-Type": "application/json",
             "X-Goog-Api-Key": process.env.GOOGLE_MAPS_API,
-            "X-Goog-FieldMask": "routes.polyline.encodedPolyline",
+            "X-Goog-FieldMask":
+              "routes.polyline.encodedPolyline,routes.distanceMeters,routes.duration,routes.legs.steps.navigationInstruction,routes.legs.steps.distanceMeters,routes.legs.steps.staticDuration,routes.legs.steps.startLocation,routes.legs.steps.endLocation",
           },
           timeout: 8000,
         }
       );
-      const encoded = r.data?.routes?.[0]?.polyline?.encodedPolyline;
+      const routeObj = r.data?.routes?.[0];
+      const encoded = routeObj?.polyline?.encodedPolyline;
       if (encoded) {
         const coords = decodePolyline(encoded);
         if (coords.length > 1) {
+          const rawSteps = routeObj?.legs?.[0]?.steps || [];
+          const steps = rawSteps
+            .map((s) => {
+              const instruction = stripHtmlTags(s?.navigationInstruction?.instructions || "");
+              const sLat = s?.startLocation?.latLng?.latitude;
+              const sLng = s?.startLocation?.latLng?.longitude;
+              const eLat = s?.endLocation?.latLng?.latitude;
+              const eLng = s?.endLocation?.latLng?.longitude;
+              if (sLat == null || sLng == null) return null;
+              return {
+                instruction: instruction || "Continue along route",
+                maneuver: normalizeManeuverType(s?.navigationInstruction?.maneuver, instruction),
+                location: [Number(sLat), Number(sLng)],
+                endLocation: eLat != null && eLng != null ? [Number(eLat), Number(eLng)] : null,
+                distanceMeters: Number(s?.distanceMeters || 0),
+                durationSeconds:
+                  parseFloat(String(s?.staticDuration || "0s").replace("s", "")) || 0,
+              };
+            })
+            .filter(Boolean);
+
           return {
             pickup: [from.ltd, from.lng],
             destination: [to.ltd, to.lng],
             coordinates: coords,
+            distanceMeters: Number(routeObj?.distanceMeters || 0),
+            durationSeconds:
+              parseFloat(String(routeObj?.duration || "0s").replace("s", "")) || 0,
+            steps,
+          };
+        }
+      }
+    } catch {
+      // Fall through to Google Classic Directions API / OSRM
+    }
+
+    // 2. Google Classic Directions API v1 fallback (with HTML step instructions)
+    try {
+      const dirUrl = `https://maps.googleapis.com/maps/api/directions/json?origin=${from.ltd},${from.lng}&destination=${to.ltd},${to.lng}&mode=driving&key=${encodeURIComponent(
+        process.env.GOOGLE_MAPS_API
+      )}`;
+      const dirRes = await axios.get(dirUrl, { timeout: 8000 });
+      const route0 = dirRes.data?.routes?.[0];
+      const encoded = route0?.overview_polyline?.points;
+      if (encoded) {
+        const coords = decodePolyline(encoded);
+        if (coords.length > 1) {
+          const leg0 = route0?.legs?.[0];
+          const steps = (leg0?.steps || [])
+            .map((s) => {
+              const instruction = stripHtmlTags(s?.html_instructions || "");
+              const sLat = s?.start_location?.lat;
+              const sLng = s?.start_location?.lng;
+              const eLat = s?.end_location?.lat;
+              const eLng = s?.end_location?.lng;
+              if (sLat == null || sLng == null) return null;
+              return {
+                instruction: instruction || "Continue along route",
+                maneuver: normalizeManeuverType(s?.maneuver, instruction),
+                location: [Number(sLat), Number(sLng)],
+                endLocation: eLat != null && eLng != null ? [Number(eLat), Number(eLng)] : null,
+                distanceMeters: Number(s?.distance?.value || 0),
+                durationSeconds: Number(s?.duration?.value || 0),
+              };
+            })
+            .filter(Boolean);
+
+          return {
+            pickup: [from.ltd, from.lng],
+            destination: [to.ltd, to.lng],
+            coordinates: coords,
+            distanceMeters: Number(leg0?.distance?.value || 0),
+            durationSeconds: Number(leg0?.duration?.value || 0),
+            steps,
           };
         }
       }
@@ -322,18 +448,39 @@ module.exports.getRouteGeometry = async (origin, destination, options = {}) => {
   }
 
   const routingUrls = [
-    `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.ltd};${to.lng},${to.ltd}?overview=full&geometries=geojson`,
-    `https://routing.openstreetmap.de/routed-car/route/v1/driving/${from.lng},${from.ltd};${to.lng},${to.ltd}?overview=full&geometries=geojson`,
+    `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.ltd};${to.lng},${to.ltd}?overview=full&geometries=geojson&steps=true`,
+    `https://routing.openstreetmap.de/routed-car/route/v1/driving/${from.lng},${from.ltd};${to.lng},${to.ltd}?overview=full&geometries=geojson&steps=true`,
   ];
   for (const osrmUrl of routingUrls) {
     try {
       const routeRes = await axios.get(osrmUrl, { timeout: 10000 });
-      const coords = routeRes.data?.routes?.[0]?.geometry?.coordinates;
+      const route0 = routeRes.data?.routes?.[0];
+      const coords = route0?.geometry?.coordinates;
       if (Array.isArray(coords) && coords.length > 1) {
+        const osrmSteps = (route0?.legs?.[0]?.steps || [])
+          .map((s) => {
+            const loc = s?.maneuver?.location; // [lng, lat]
+            if (!Array.isArray(loc) || loc.length < 2) return null;
+            const instruction = formatOsrmStepInstruction(s);
+            const rawManeuver = `${s?.maneuver?.type || ""} ${s?.maneuver?.modifier || ""}`;
+            return {
+              instruction,
+              maneuver: normalizeManeuverType(rawManeuver, instruction),
+              location: [Number(loc[1]), Number(loc[0])],
+              endLocation: null,
+              distanceMeters: Number(s?.distance || 0),
+              durationSeconds: Number(s?.duration || 0),
+            };
+          })
+          .filter(Boolean);
+
         return {
           pickup: [from.ltd, from.lng],
           destination: [to.ltd, to.lng],
           coordinates: coords.map(([lng, ltd]) => [ltd, lng]),
+          distanceMeters: Number(route0?.distance || 0),
+          durationSeconds: Number(route0?.duration || 0),
+          steps: osrmSteps,
         };
       }
     } catch (err) {
@@ -342,19 +489,40 @@ module.exports.getRouteGeometry = async (origin, destination, options = {}) => {
   }
 
   // Straight-line interpolated points fallback
-  const steps = 20;
+  const count = 20;
   const coordinates = [];
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
+  for (let i = 0; i <= count; i++) {
+    const t = i / count;
     coordinates.push([
       from.ltd + (to.ltd - from.ltd) * t,
       from.lng + (to.lng - from.lng) * t,
     ]);
   }
+  const distM = Math.round(haversineMeters(from.ltd, from.lng, to.ltd, to.lng));
   return {
     pickup: [from.ltd, from.lng],
     destination: [to.ltd, to.lng],
     coordinates,
+    distanceMeters: distM,
+    durationSeconds: Math.max(60, Math.round((distM / 1000 / 32) * 3600)),
+    steps: [
+      {
+        instruction: "Proceed along the route toward your destination",
+        maneuver: "straight",
+        location: [from.ltd, from.lng],
+        endLocation: [to.ltd, to.lng],
+        distanceMeters: distM,
+        durationSeconds: Math.max(60, Math.round((distM / 1000 / 32) * 3600)),
+      },
+      {
+        instruction: "Arrive at your destination",
+        maneuver: "arrive",
+        location: [to.ltd, to.lng],
+        endLocation: [to.ltd, to.lng],
+        distanceMeters: 0,
+        durationSeconds: 0,
+      },
+    ],
   };
 };
 

@@ -20,6 +20,7 @@ const PaymentIcon = ({ method, size = 18 }) => {
   return <Banknote size={size} />;
 };
 import Button from "./Button";
+import { resolveAssetUrl } from "../utils/fileUpload";
 
 function RideDetails({
   pickupLocation,
@@ -204,25 +205,41 @@ function RideDetails({
             </div>
 
             {confirmedRideData?._id && (
-              <div className="leading-4 text-right">
-                <h1 className="text-sm ">
-                  {confirmedRideData?.captain?.fullname?.firstname}{" "}
-                  {confirmedRideData?.captain?.fullname?.lastname}{" "}
-                  <span className="text-xs font-semibold text-amber-600">
-                    ★ {Number(confirmedRideData?.captain?.ratingAvg || 5).toFixed(1)}
+              <div className="flex items-center gap-2.5">
+                <div className="leading-4 text-right">
+                  <h1 className="text-sm font-medium">
+                    {confirmedRideData?.captain?.fullname?.firstname}{" "}
+                    {confirmedRideData?.captain?.fullname?.lastname}{" "}
+                    <span className="text-xs font-semibold text-amber-600">
+                      ★ {Number(confirmedRideData?.captain?.ratingAvg || 5).toFixed(1)}
+                    </span>
+                  </h1>
+                  <h1 className="font-semibold">
+                    {confirmedRideData?.captain?.vehicle?.number}
+                  </h1>
+                  <h1 className="capitalize text-xs text-zinc-400">
+                    {" "}
+                    {confirmedRideData?.captain?.vehicle?.color}{" "}
+                    {confirmedRideData?.captain?.vehicle?.type}
+                  </h1>
+                  <span className="mt-1 inline-block bg-black text-white px-3 py-1 rounded font-semibold">
+                    OTP: {confirmedRideData?.otp}
                   </span>
-                </h1>
-                <h1 className="font-semibold">
-                  {confirmedRideData?.captain?.vehicle?.number}
-                </h1>
-                <h1 className="capitalize text-xs text-zinc-400">
-                  {" "}
-                  {confirmedRideData?.captain?.vehicle?.color}{" "}
-                  {confirmedRideData?.captain?.vehicle?.type}
-                </h1>
-                <span className="mt-1 inline-block bg-black text-white px-3 py-1 rounded font-semibold">
-                  OTP: {confirmedRideData?.otp}
-                </span>
+                </div>
+                <div className="w-12 h-12 rounded-full bg-blue-500 text-white flex items-center justify-center overflow-hidden shrink-0 font-bold text-sm border-2 border-zinc-100 shadow-sm">
+                  {confirmedRideData?.captain?.profileImage ? (
+                    <img
+                      src={resolveAssetUrl(confirmedRideData.captain.profileImage)}
+                      alt={confirmedRideData?.captain?.fullname?.firstname || "Driver"}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <>
+                      {confirmedRideData?.captain?.fullname?.firstname?.[0]}
+                      {confirmedRideData?.captain?.fullname?.lastname?.[0]}
+                    </>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -398,15 +415,33 @@ function RideDetails({
                 {driverBids.map((bid) => (
                   <div
                     key={bid.captainId}
-                    className="flex items-center justify-between bg-zinc-50 border rounded-lg p-2"
+                    className="flex items-center justify-between bg-zinc-50 border rounded-lg p-2 gap-2"
                   >
-                    <div>
-                      <p className="text-sm font-semibold">
-                        {bid.captainName} · ★ {Number(bid.ratingAvg || 5).toFixed(1)} ({bid.ratingCount || 0})
-                      </p>
-                      <p className="text-xs text-zinc-500 capitalize">
-                        {bid.vehicle?.color} {bid.vehicle?.type} · {bid.vehicle?.number}
-                      </p>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-blue-500 text-white flex items-center justify-center overflow-hidden shrink-0 text-xs font-bold">
+                        {bid.profileImage ? (
+                          <img
+                            src={resolveAssetUrl(bid.profileImage)}
+                            alt={bid.captainName || "Driver"}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          (bid.captainName || "D")
+                            .split(" ")
+                            .map((p) => p[0])
+                            .join("")
+                            .slice(0, 2)
+                            .toUpperCase()
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold truncate">
+                          {bid.captainName} · ★ {Number(bid.ratingAvg || 5).toFixed(1)} ({bid.ratingCount || 0})
+                        </p>
+                        <p className="text-xs text-zinc-500 capitalize truncate">
+                          {bid.vehicle?.color} {bid.vehicle?.type} · {bid.vehicle?.number}
+                        </p>
+                      </div>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <div className="text-right mr-1">

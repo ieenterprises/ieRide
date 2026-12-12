@@ -54,6 +54,27 @@ app.use(express.urlencoded({ extended: true, limit: "25mb" }));
 
 ensureUploadDir();
 app.use("/uploads", express.static(getUploadDir()));
+app.get("/uploads/:filename", async (req, res, next) => {
+  try {
+    if (getBackendMode() !== "firebase") return next();
+    const { readFile } = require("./lib/storage");
+    const rawName = decodeURIComponent(req.params.filename || "");
+    const buf = await readFile(`uploads/${rawName}`);
+    const ext = path.extname(rawName).toLowerCase();
+    const mimeMap = {
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".png": "image/png",
+      ".webp": "image/webp",
+      ".gif": "image/gif",
+      ".pdf": "application/pdf",
+    };
+    if (mimeMap[ext]) res.setHeader("Content-Type", mimeMap[ext]);
+    return res.send(buf);
+  } catch {
+    return next();
+  }
+});
 
 if (process.env.ENVIRONMENT == "production" && process.env.SERVER_URL) {
   keepServerRunning();

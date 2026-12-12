@@ -11,8 +11,8 @@ module.exports.chatDetails = async (req, res) => {
   try {
     const ride = await rideModel
       .findOne({ _id: id })
-      .populate("user", "socketId fullname phone")
-      .populate("captain", "socketId fullname phone");
+      .populate("user", "socketId fullname phone profileImage")
+      .populate("captain", "socketId fullname phone profileImage");
 
     if (!ride) {
       return res.status(400).json({ message: "Ride not found" });
@@ -23,12 +23,14 @@ module.exports.chatDetails = async (req, res) => {
         socketId: ride.user?.socketId,
         fullname: ride.user?.fullname,
         phone: ride.user?.phone,
+        profileImage: ride.user?.profileImage || "",
         _id: ride.user?._id,
       },
       captain: {
         socketId: ride.captain?.socketId,
         fullname: ride.captain?.fullname,
         phone: ride.captain?.phone,
+        profileImage: ride.captain?.profileImage || "",
         _id: ride.captain?._id,
       },
       messages: ride.messages,

@@ -9,12 +9,15 @@ import DriverWalletModal from "../components/DriverWalletModal";
 import Console from "../utils/console";
 import { useAlert } from "../hooks/useAlert";
 import { Alert } from "../components";
+import { resolveAssetUrl } from "../utils/fileUpload";
 import {
   getEtaInfo,
   getLastAccurateGps,
   isCoarseIpFix,
   saveAccurateGps,
 } from "../utils/geo";
+import NavigationHud from "../components/NavigationHud";
+import { computeLiveNavigationState } from "../utils/navigation";
 
 const defaultRideData = {
   user: {
@@ -57,6 +60,11 @@ function CaptainHomeScreen() {
   const [pendingSaveLocation, setPendingSaveLocation] = useState(null);
   const [userLiveLocation, setUserLiveLocation] = useState(null);
   const [routeCoords, setRouteCoords] = useState([]);
+  const [routeMeta, setRouteMeta] = useState({
+    steps: [],
+    distanceMeters: 0,
+    durationSeconds: 0,
+  });
   const [rideStarted, setRideStarted] = useState(false);
   const [currency, setCurrency] = useState({ code: "NGN", symbol: "₦" });
   const [earnings, setEarnings] = useState({
@@ -159,6 +167,11 @@ function CaptainHomeScreen() {
           );
           if (routeRes.data?.coordinates) {
             setRouteCoords(routeRes.data.coordinates);
+            setRouteMeta({
+              steps: Array.isArray(routeRes.data.steps) ? routeRes.data.steps : [],
+              distanceMeters: Number(routeRes.data.distanceMeters || 0),
+              durationSeconds: Number(routeRes.data.durationSeconds || 0),
+            });
           }
         } catch {
           // Route optional
@@ -187,6 +200,19 @@ function CaptainHomeScreen() {
         );
         setRideStarted(true);
         setShowBtn("end-ride");
+        if (routeCoords.length > 0) {
+          const [pLat, pLng] = routeCoords[0];
+          setManualDriverLocation(null);
+          manualDriverLocationRef.current = null;
+          setRiderLocation({ ltd: pLat, lng: pLng });
+          if (captain?._id) {
+            socket.emit("update-location-captain", {
+              userId: captain._id,
+              rideId: newRide._id,
+              location: { ltd: pLat, lng: pLng },
+            });
+          }
+        }
         setLoading(false);
         Console.log(response);
       }
@@ -215,6 +241,7 @@ function CaptainHomeScreen() {
         setRideStarted(false);
         setUserLiveLocation(null);
         setRouteCoords([]);
+        setRouteMeta({ steps: [], distanceMeters: 0, durationSeconds: 0 });
         setOtp("");
         setShowBtn("accept");
         setLoading(false);
@@ -576,6 +603,11 @@ function CaptainHomeScreen() {
         );
         if (routeRes.data?.coordinates) {
           setRouteCoords(routeRes.data.coordinates);
+          setRouteMeta({
+            steps: Array.isArray(routeRes.data.steps) ? routeRes.data.steps : [],
+            distanceMeters: Number(routeRes.data.distanceMeters || 0),
+            durationSeconds: Number(routeRes.data.durationSeconds || 0),
+          });
         }
       } catch {
         // Route optional
@@ -756,7 +788,7 @@ function CaptainHomeScreen() {
       (showBtn === "otp" || showBtn === "end-ride") &&
       newRide?.pickup &&
       newRide?.destination &&
-      routeCoords.length === 0
+      (routeCoords.length === 0 || routeMeta.steps.length === 0)
     ) {
       const coordsParams =
         newRide.pickupLat != null && newRide.pickupLng != null
@@ -771,11 +803,16 @@ function CaptainHomeScreen() {
         .then((res) => {
           if (res.data?.coordinates) {
             setRouteCoords(res.data.coordinates);
+            setRouteMeta({
+              steps: Array.isArray(res.data.steps) ? res.data.steps : [],
+              distanceMeters: Number(res.data.distanceMeters || 0),
+              durationSeconds: Number(res.data.durationSeconds || 0),
+            });
           }
         })
         .catch(() => {});
     }
-  }, [showBtn, newRide?.pickup, newRide?.destination, routeCoords.length]);
+  }, [showBtn, newRide?.pickup, newRide?.destination, routeCoords.length, routeMeta.steps.length]);
 
   const handleDriverPinDragEnd = async (coords) => {
     if (!Array.isArray(coords) || coords.length < 2) return;
@@ -829,6 +866,19 @@ function CaptainHomeScreen() {
       ? getEtaInfo(driverPoint, pickupTarget)
       : null;
 
+  const isNavActive = showBtn === "end-ride";
+  const navState = isNavActive
+    ? computeLiveNavigationState({
+        driverLocation: driverPoint,
+        routeCoords,
+        routeSteps: routeMeta.steps,
+        totalDurationSeconds: routeMeta.durationSeconds,
+        totalDistanceMeters: routeMeta.distanceMeters,
+      })
+    : null;
+  const activeDriverPin =
+    isNavActive && navState?.snappedPoint ? navState.snappedPoint : driverPoint;
+
   return (
     <div className="relative w-full h-dvh overflow-hidden">
       <Alert
@@ -839,17 +889,20 @@ function CaptainHomeScreen() {
         type={alert.type}
       />
       <Sidebar />
+      {isNavActive && navState && <NavigationHud navState={navState} />}
       <div className="absolute inset-0 w-full h-full">
         <RideMap
-          center={driverPoint}
+          center={activeDriverPin}
           routeCoords={routeCoords}
-          driverLocation={driverPoint}
-          showDriverPin={Boolean(driverPoint)}
+          driverLocation={activeDriverPin}
+          showDriverPin={Boolean(activeDriverPin)}
           draggableDriverPin={showBtn === "accept"}
           onDriverLocationDragEnd={handleDriverPinDragEnd}
           userLocation={userLiveLocation || (routeCoords.length > 0 ? routeCoords[0] : null)}
-          showUserPin={showBtn === "otp" || showBtn === "end-ride"}
+          showUserPin={showBtn === "otp"}
           userPinLabel="Rider"
+          navigationMode={isNavActive}
+          navigationRemainingCoords={navState?.remainingCoords || null}
           etaLabel={
             etaToPickup
               ? etaToPickup.arrived
@@ -913,12 +966,20 @@ function CaptainHomeScreen() {
           {/* Driver details */}
           <div className="flex justify-between items-center">
             <div className="flex items-center gap-3">
-              <div className="my-2 select-none rounded-full w-10 h-10 bg-blue-400 mx-auto flex items-center justify-center">
-                <h1 className="text-lg text-white">
-                  {captain?.fullname?.firstname[0]}
-                  {captain?.fullname?.lastname[0]}
-                </h1>
-    </div>
+              <div className="my-2 select-none rounded-full w-11 h-11 bg-blue-400 mx-auto flex items-center justify-center overflow-hidden shrink-0">
+                {captain?.profileImage ? (
+                  <img
+                    src={resolveAssetUrl(captain.profileImage)}
+                    alt={`${captain?.fullname?.firstname || "Driver"}`}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <h1 className="text-lg text-white">
+                    {captain?.fullname?.firstname?.[0]}
+                    {captain?.fullname?.lastname?.[0]}
+                  </h1>
+                )}
+              </div>
 
               <div>
                 <h1 className="text-lg font-semibold leading-6">
