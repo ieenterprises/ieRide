@@ -57,6 +57,7 @@ function UserHomeScreen() {
     durationSeconds: 0,
   });
   const [driverLocation, setDriverLocation] = useState(null);
+  const [nearbyDrivers, setNearbyDrivers] = useState([]);
   const [rideStarted, setRideStarted] = useState(false);
   const [currency, setCurrency] = useState({ code: "NGN", symbol: "₦" });
   const [ratingModal, setRatingModal] = useState({ open: false, rideId: null, captainName: "" });
@@ -1023,6 +1024,40 @@ function UserHomeScreen() {
     }
   };
 
+  // Poll nearby active online Drivers around the User's location so Users see available 3D vehicles on the map
+  useEffect(() => {
+    if (
+      confirmedRideData?._id ||
+      !Array.isArray(mapCenter) ||
+      mapCenter[0] == null ||
+      mapCenter[1] == null
+    ) {
+      setNearbyDrivers([]);
+      return;
+    }
+
+    let cancelled = false;
+    const fetchNearby = () => {
+      axios
+        .get(
+          `${import.meta.env.VITE_SERVER_URL}/map/nearby-drivers?lat=${mapCenter[0]}&lng=${mapCenter[1]}`
+        )
+        .then((res) => {
+          if (!cancelled && Array.isArray(res.data?.drivers)) {
+            setNearbyDrivers(res.data.drivers);
+          }
+        })
+        .catch(() => {});
+    };
+
+    fetchNearby();
+    const timer = setInterval(fetchNearby, 8000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [confirmedRideData?._id, mapCenter?.[0], mapCenter?.[1]]);
+
   const etaToUser =
     confirmedRideData && !rideStarted && driverLocation && routeCoords.length > 0
       ? getEtaInfo(driverLocation, routeCoords[0])
@@ -1068,6 +1103,7 @@ function UserHomeScreen() {
           routeCoords={routeCoords}
           driverLocation={activeDriverPinPos}
           showDriverPin={Boolean(confirmedRideData)}
+          nearbyDrivers={nearbyDrivers}
           userLocation={mapCenter}
           showUserPin={!rideStarted && Boolean(mapCenter)}
           draggableUserPin={showFindTripPanel && !confirmedRideData?._id}

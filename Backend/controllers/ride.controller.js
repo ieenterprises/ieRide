@@ -1,10 +1,24 @@
 const rideService = require("../services/ride.service");
 const { validationResult } = require("express-validator");
 const mapService = require("../services/map.service");
-const { sendMessageToSocketId } = require("../socket");
+const { sendMessageToSocketId, sendMessageToAccount } = require("../socket");
 const rideModel = require("../models/ride.model");
 const userModel = require("../models/user.model");
 const captainModel = require("../models/captain.model");
+
+async function resolvePickupCoordinates(pickup, pickupLat, pickupLng) {
+  if (
+    pickupLat != null &&
+    pickupLng != null &&
+    pickupLat !== "" &&
+    pickupLng !== "" &&
+    Number.isFinite(Number(pickupLat)) &&
+    Number.isFinite(Number(pickupLng))
+  ) {
+    return { ltd: Number(pickupLat), lng: Number(pickupLng) };
+  }
+  return mapService.getAddressCoordinate(pickup);
+}
 
 module.exports.chatDetails = async (req, res) => {
   const { id } = req.params;
@@ -87,7 +101,7 @@ module.exports.createRide = async (req, res) => {
 
     Promise.resolve().then(async () => {
       try {
-        const pickupCoordinates = await mapService.getAddressCoordinate(pickup);
+        const pickupCoordinates = await resolvePickupCoordinates(pickup, pickupLat, pickupLng);
         console.log("Pickup Coordinates", pickupCoordinates);
 
         const captainsInRadius = await mapService.getCaptainsInTheRadius(
@@ -100,15 +114,13 @@ module.exports.createRide = async (req, res) => {
         ride.otp = "";
 
         if (captainsInRadius.length === 0) {
-          if (user?.socketId) {
-            sendMessageToSocketId(user.socketId, {
-              event: "no-drivers-nearby",
-              data: {
-                rideId: ride._id,
-                message: "No nearby drivers available in your area right now.",
-              },
-            });
-          }
+          sendMessageToAccount("user", req.user._id, user?.socketId, {
+            event: "no-drivers-nearby",
+            data: {
+              rideId: ride._id,
+              message: "No nearby drivers available in your area right now.",
+            },
+          });
           return;
         }
 
@@ -116,8 +128,8 @@ module.exports.createRide = async (req, res) => {
           .findOne({ _id: ride._id })
           .populate("user");
 
-        captainsInRadius.map((captain) => {
-          sendMessageToSocketId(captain.socketId, {
+        captainsInRadius.forEach((captain) => {
+          sendMessageToAccount("captain", captain._id, captain.socketId, {
             event: "new-ride",
             data: rideWithUser,
           });
@@ -201,14 +213,18 @@ module.exports.confirmRide = async (req, res) => {
       captain: req.captain,
     });
 
-    sendMessageToSocketId(ride.user.socketId, {
+    sendMessageToAccount("user", ride.user?._id || ride.user, ride.user?.socketId, {
       event: "ride-confirmed",
       data: ride,
     });
 
     // Notify other nearby captains so this ride is removed from their request list
     try {
-      const pickupCoordinates = await mapService.getAddressCoordinate(ride.pickup);
+      const pickupCoordinates = await resolvePickupCoordinates(
+        ride.pickup,
+        ride.pickupLat,
+        ride.pickupLng
+      );
       const captainsInRadius = await mapService.getCaptainsInTheRadius(
         pickupCoordinates.ltd,
         pickupCoordinates.lng,
@@ -218,7 +234,7 @@ module.exports.confirmRide = async (req, res) => {
       captainsInRadius
         .filter((c) => String(c._id) !== String(req.captain._id))
         .forEach((c) => {
-          sendMessageToSocketId(c.socketId, {
+          sendMessageToAccount("captain", c._id, c.socketId, {
             event: "ride-closed",
             data: { rideId: ride._id },
           });
@@ -248,7 +264,7 @@ module.exports.startRide = async (req, res) => {
       captain: req.captain,
     });
 
-    sendMessageToSocketId(ride.user.socketId, {
+    sendMessageToAccount("user", ride.user?._id || ride.user, ride.user?.socketId, {
       event: "ride-started",
       data: ride,
     });
@@ -270,7 +286,7 @@ module.exports.endRide = async (req, res) => {
   try {
     const ride = await rideService.endRide({ rideId, captain: req.captain });
 
-    sendMessageToSocketId(ride.user.socketId, {
+    sendMessageToAccount("user", ride.user?._id || ride.user, ride.user?.socketId, {
       event: "ride-ended",
       data: ride,
     });
@@ -308,19 +324,16 @@ module.exports.cancelRide = async (req, res) => {
       { new: true }
     );
 
-    const notifiedSockets = new Set();
+    const notifiedCaptainIds = new Set();
 
     // Notify the rider directly (e.g. when the driver cancels before OTP start)
     if (ride.user) {
       try {
         const rider = await userModel.findOne({ _id: ride.user });
-        if (rider?.socketId) {
-          notifiedSockets.add(rider.socketId);
-          sendMessageToSocketId(rider.socketId, {
-            event: "ride-cancelled",
-            data: ride,
-          });
-        }
+        sendMessageToAccount("user", ride.user, rider?.socketId, {
+          event: "ride-cancelled",
+          data: ride,
+        });
       } catch {
         // Continue to captain notifications
       }
@@ -330,23 +343,22 @@ module.exports.cancelRide = async (req, res) => {
     if (ride.captain) {
       try {
         const assignedCaptain = await captainModel.findOne({ _id: ride.captain });
-        if (assignedCaptain?.socketId) {
-          notifiedSockets.add(assignedCaptain.socketId);
-          sendMessageToSocketId(assignedCaptain.socketId, {
-            event: "ride-cancelled",
-            data: ride,
-          });
-        }
+        notifiedCaptainIds.add(String(ride.captain));
+        sendMessageToAccount("captain", ride.captain, assignedCaptain?.socketId, {
+          event: "ride-cancelled",
+          data: ride,
+        });
       } catch {
         // Continue to radius broadcast
       }
     }
 
     try {
-      const pickupCoordinates =
-        ride.pickupLat != null && ride.pickupLng != null
-          ? { ltd: Number(ride.pickupLat), lng: Number(ride.pickupLng) }
-          : await mapService.getAddressCoordinate(ride.pickup);
+      const pickupCoordinates = await resolvePickupCoordinates(
+        ride.pickup,
+        ride.pickupLat,
+        ride.pickupLng
+      );
       const captainsInRadius = await mapService.getCaptainsInTheRadius(
         pickupCoordinates.ltd,
         pickupCoordinates.lng,
@@ -355,9 +367,9 @@ module.exports.cancelRide = async (req, res) => {
       );
 
       captainsInRadius.forEach((captain) => {
-        if (captain?.socketId && !notifiedSockets.has(captain.socketId)) {
-          notifiedSockets.add(captain.socketId);
-          sendMessageToSocketId(captain.socketId, {
+        if (captain?._id && !notifiedCaptainIds.has(String(captain._id))) {
+          notifiedCaptainIds.add(String(captain._id));
+          sendMessageToAccount("captain", captain._id, captain.socketId, {
             event: "ride-cancelled",
             data: ride,
           });
@@ -397,7 +409,11 @@ module.exports.updateUserBid = async (req, res) => {
       fare,
     });
 
-    const pickupCoordinates = await mapService.getAddressCoordinate(ride.pickup);
+    const pickupCoordinates = await resolvePickupCoordinates(
+      ride.pickup,
+      ride.pickupLat,
+      ride.pickupLng
+    );
     const captainsInRadius = await mapService.getCaptainsInTheRadius(
       pickupCoordinates.ltd,
       pickupCoordinates.lng,
@@ -410,7 +426,7 @@ module.exports.updateUserBid = async (req, res) => {
       .populate("user");
 
     captainsInRadius.forEach((captain) => {
-      sendMessageToSocketId(captain.socketId, {
+      sendMessageToAccount("captain", captain._id, captain.socketId, {
         event: "ride-bid-updated",
         data: { rideId: ride._id, fare: ride.fare, ride: populatedRide || ride },
       });
@@ -431,12 +447,10 @@ module.exports.placeDriverBid = async (req, res) => {
       fare,
     });
 
-    if (ride.user?.socketId) {
-      sendMessageToSocketId(ride.user.socketId, {
-        event: "new-driver-bid",
-        data: { rideId: ride._id, bid },
-      });
-    }
+    sendMessageToAccount("user", ride.user?._id || ride.user, ride.user?.socketId, {
+      event: "new-driver-bid",
+      data: { rideId: ride._id, bid },
+    });
 
     return res.status(200).json({ message: "Offer sent to rider", bid });
   } catch (err) {
@@ -453,22 +467,22 @@ module.exports.acceptDriverBid = async (req, res) => {
       captainId,
     });
 
-    if (ride.captain?.socketId) {
-      sendMessageToSocketId(ride.captain.socketId, {
-        event: "bid-accepted",
-        data: ride,
-      });
-    }
-    if (ride.user?.socketId) {
-      sendMessageToSocketId(ride.user.socketId, {
-        event: "ride-confirmed",
-        data: ride,
-      });
-    }
+    sendMessageToAccount("captain", ride.captain?._id || ride.captain, ride.captain?.socketId, {
+      event: "bid-accepted",
+      data: ride,
+    });
+    sendMessageToAccount("user", ride.user?._id || ride.user, ride.user?.socketId, {
+      event: "ride-confirmed",
+      data: ride,
+    });
 
     // Notify other nearby captains so this ride is removed from their request list
     try {
-      const pickupCoordinates = await mapService.getAddressCoordinate(ride.pickup);
+      const pickupCoordinates = await resolvePickupCoordinates(
+        ride.pickup,
+        ride.pickupLat,
+        ride.pickupLng
+      );
       const captainsInRadius = await mapService.getCaptainsInTheRadius(
         pickupCoordinates.ltd,
         pickupCoordinates.lng,
@@ -478,7 +492,7 @@ module.exports.acceptDriverBid = async (req, res) => {
       captainsInRadius
         .filter((c) => String(c._id) !== String(ride.captain?._id))
         .forEach((c) => {
-          sendMessageToSocketId(c.socketId, {
+          sendMessageToAccount("captain", c._id, c.socketId, {
             event: "ride-closed",
             data: { rideId: ride._id },
           });

@@ -668,16 +668,17 @@ module.exports.getAutoCompleteSuggestions = async (input, context = {}) => {
 
 module.exports.getCaptainsInTheRadius = async (ltd, lng, radius, vehicleType) => {
   try {
+    const { isAccountConnected } = require("../socket");
     // Enforce strict local radius (max 25 km) so a Captain in one country (e.g. Nigeria)
     // can never be matched to a User in another country (e.g. UK).
     const searchRadiusKm = Math.min(Math.max(Number(radius) || 10, 4), 25);
+    const wantedType = vehicleType ? String(vehicleType).trim().toLowerCase() : "";
     const captains = await captainModel.find({
       location: {
         $geoWithin: {
-          $centerSphere: [[lng, ltd], searchRadiusKm / 6371],
+          $centerSphere: [[Number(lng), Number(ltd)], searchRadiusKm / 6371],
         },
       },
-      "vehicle.type": vehicleType,
     });
 
     return captains.filter((c) => {
@@ -686,9 +687,28 @@ module.exports.getCaptainsInTheRadius = async (ltd, lng, radius, vehicleType) =>
         Array.isArray(coords) &&
         coords.length === 2 &&
         (coords[0] !== 0 || coords[1] !== 0);
-      return hasRealCoords && Boolean(c.socketId) && !c.suspended && !getDebtStatus(c).blocked;
+      const cType = String(c?.vehicle?.type || "").trim().toLowerCase();
+      const matchesVehicle = !wantedType || cType === wantedType;
+      const online = isAccountConnected("captain", c._id, c.socketId);
+      return (
+        hasRealCoords &&
+        matchesVehicle &&
+        online &&
+        !c.suspended &&
+        !getDebtStatus(c).blocked
+      );
     });
   } catch (error) {
     throw new Error("Error in getting captain in radius: " + error.message);
   }
+};
+
+module.exports.getNearbyOnlineDrivers = async (ltd, lng, radius = 25) => {
+  const captains = await module.exports.getCaptainsInTheRadius(ltd, lng, radius, "");
+  return captains.map((c) => ({
+    _id: String(c._id),
+    ltd: Number(c.location.coordinates[1]),
+    lng: Number(c.location.coordinates[0]),
+    vehicleType: String(c?.vehicle?.type || "car").toLowerCase(),
+  }));
 };

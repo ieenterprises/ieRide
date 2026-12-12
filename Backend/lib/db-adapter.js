@@ -631,6 +631,21 @@ function createAdapterModel(collection, options = {}) {
     return qb;
   }
 
+  const writeQueues = new Map();
+  function enqueueWrite(key, fn) {
+    const prev = writeQueues.get(key) || Promise.resolve();
+    const next = prev.then(fn, fn);
+    writeQueues.set(
+      key,
+      next.finally(() => {
+        if (writeQueues.get(key) === next) {
+          writeQueues.delete(key);
+        }
+      })
+    );
+    return next;
+  }
+
   const model = {
     findOne(query = {}) {
       return makeQuery(async (includeHidden, populates) => {
@@ -669,12 +684,14 @@ function createAdapterModel(collection, options = {}) {
       return hydrate(inserted, hiddenFields);
     },
     async findOneAndUpdate(query, update) {
-      const all = await storeGetAll(collection);
-      const match = all.find((r) => matchesQuery(r, query));
-      if (!match) return null;
-      const merged = { ...match, ...update };
-      const saved = await storeUpdateById(collection, match._id, merged);
-      return hydrate(saved, hiddenFields);
+      return enqueueWrite(collection, async () => {
+        const all = await storeGetAll(collection);
+        const match = all.find((r) => matchesQuery(r, query));
+        if (!match) return null;
+        const merged = { ...match, ...update };
+        const saved = await storeUpdateById(collection, match._id, merged);
+        return hydrate(saved, hiddenFields);
+      });
     },
     async findByIdAndUpdate(id, update) {
       return model.findOneAndUpdate({ _id: id }, update);

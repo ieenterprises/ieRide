@@ -209,6 +209,7 @@ function GoogleRideMap({
   onUserPinClick = null,
   etaLabel = "",
   vehicleType = "car",
+  nearbyDrivers = [],
   navigationMode = false,
   navigationRemainingCoords = null,
   onFallback,
@@ -221,6 +222,7 @@ function GoogleRideMap({
   const pickupOverlayRef = useRef(null);
   const destOverlayRef = useRef(null);
   const carOverlayRef = useRef(null);
+  const nearbyDriverOverlaysRef = useRef(new Map());
   const carMetaRef = useRef("");
   const carPosRef = useRef(null);
   const carAnimRef = useRef(null);
@@ -563,6 +565,54 @@ function GoogleRideMap({
       draggableUserPin && onUserLocationDragEnd ? onUserLocationDragEnd : null
     );
   }, [ready, userLocation, showUserPin, draggableUserPin, onUserLocationDragEnd, userPinLabel, onUserPinClick]);
+
+  // Render nearby online Drivers' 3D vehicles on the User's map before a specific driver confirms the ride
+  useEffect(() => {
+    const map = mapRef.current;
+    const maps = mapsApiRef.current;
+    if (!ready || !map || !maps) return;
+
+    const overlayMap = nearbyDriverOverlaysRef.current;
+    if (showDriverPin || !Array.isArray(nearbyDrivers) || nearbyDrivers.length === 0) {
+      overlayMap.forEach((entry) => entry.overlay.setMap(null));
+      overlayMap.clear();
+      return;
+    }
+
+    const activeIds = new Set();
+    for (const d of nearbyDrivers) {
+      if (!d?._id || d.ltd == null || d.lng == null) continue;
+      const id = String(d._id);
+      activeIds.add(id);
+      const pos = [Number(d.ltd), Number(d.lng)];
+      const vType = String(d.vehicleType || "car").toLowerCase();
+      const imgSrc = vehicleImage[vType] || "/car-pin.png";
+
+      const existing = overlayMap.get(id);
+      if (existing && existing.vType === vType) {
+        existing.overlay.updatePosition(pos);
+      } else {
+        if (existing) existing.overlay.setMap(null);
+        const overlay = createHtmlOverlay(
+          maps,
+          map,
+          pos,
+          `<div style="display:flex;flex-direction:column;align-items:center;pointer-events:none;">
+            <img src="${imgSrc}" style="width:38px;height:38px;object-fit:contain;filter:drop-shadow(0 4px 5px rgba(0,0,0,0.4));" />
+          </div>`,
+          { x: 0.5, y: 0.5 }
+        );
+        overlayMap.set(id, { overlay, vType });
+      }
+    }
+
+    for (const [id, entry] of overlayMap.entries()) {
+      if (!activeIds.has(id)) {
+        entry.overlay.setMap(null);
+        overlayMap.delete(id);
+      }
+    }
+  }, [ready, nearbyDrivers, showDriverPin]);
 
   return (
     <div className="relative w-full h-full">

@@ -867,6 +867,24 @@ function CaptainHomeScreen() {
       : null;
 
   const isNavActive = showBtn === "end-ride";
+
+  // Keep Driver's online presence & coordinates synced with the server so Users see the Driver on the map and ride requests always reach the Driver
+  useEffect(() => {
+    if (!captain?._id || !Array.isArray(driverPoint) || driverPoint[0] == null || driverPoint[1] == null) {
+      return;
+    }
+    const pushPresence = () => {
+      socket.emit("update-location-captain", {
+        userId: captain._id,
+        ...(isNavActive || showBtn === "otp" ? { rideId: newRide?._id } : {}),
+        location: { ltd: driverPoint[0], lng: driverPoint[1] },
+      });
+    };
+    pushPresence();
+    const timer = setInterval(pushPresence, 12000);
+    return () => clearInterval(timer);
+  }, [captain?._id, driverPoint?.[0], driverPoint?.[1], isNavActive, showBtn, newRide?._id]);
+
   const navState = isNavActive
     ? computeLiveNavigationState({
         driverLocation: driverPoint,
