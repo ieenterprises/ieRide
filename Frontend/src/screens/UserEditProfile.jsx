@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { Button, Heading, Input } from "../components";
 import axios from "axios";
 import { useUser } from "../contexts/UserContext";
-import { ArrowLeft, Camera, FileText, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Camera, FileText, ShieldCheck, Trash2 } from "lucide-react";
 import Console from "../utils/console";
 import { useAlert } from "../hooks/useAlert";
 import { Alert } from "../components";
@@ -15,9 +15,12 @@ function UserEditProfile() {
   const token = localStorage.getItem("token");
   const [responseError, setResponseError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [deletingPhoto, setDeletingPhoto] = useState(false);
   const [profilePicUpload, setProfilePicUpload] = useState(null);
+  const [removeProfilePic, setRemoveProfilePic] = useState(false);
   const [idDocUpload, setIdDocUpload] = useState(null);
   const [pendingCountryUpdate, setPendingCountryUpdate] = useState(null);
+  const profilePicInputRef = useRef(null);
   const { alert, showAlert, hideAlert } = useAlert();
 
   const {
@@ -33,7 +36,42 @@ function UserEditProfile() {
     const file = e.target.files?.[0];
     if (!file) return;
     const payload = await fileToUploadPayload(file);
+    setRemoveProfilePic(false);
     setProfilePicUpload(payload);
+  };
+
+  const handleDeleteProfilePic = async () => {
+    if (profilePicInputRef.current) {
+      profilePicInputRef.current.value = "";
+    }
+    setProfilePicUpload(null);
+    setRemoveProfilePic(true);
+
+    if (!user?.profileImage) return;
+
+    try {
+      setDeletingPhoto(true);
+      const response = await axios.delete(
+        `${import.meta.env.VITE_SERVER_URL}/user/profile-image`,
+        { headers: { token } }
+      );
+      if (response.data?.user) {
+        setUser(response.data.user);
+        localStorage.setItem(
+          "userData",
+          JSON.stringify({ type: "user", data: response.data.user })
+        );
+      }
+      showAlert("Photo Deleted", "Your profile picture has been removed.", "success");
+    } catch (error) {
+      showAlert(
+        "Delete Failed",
+        error.response?.data?.message || "Could not delete profile picture.",
+        "failure"
+      );
+    } finally {
+      setDeletingPhoto(false);
+    }
   };
 
   const handleIdDocChange = async (e) => {
@@ -53,7 +91,11 @@ function UserEditProfile() {
       country: data.country || user?.country || "",
       idType: data.idType || "",
       idNumber: data.idNumber || "",
-      ...(profilePicUpload ? { profileImageUpload: profilePicUpload } : {}),
+      ...(profilePicUpload
+        ? { profileImageUpload: profilePicUpload }
+        : removeProfilePic
+        ? { removeProfileImage: true }
+        : {}),
       ...(idDocUpload ? { idDocumentUpload: idDocUpload } : {}),
     };
     Console.log(userData);
@@ -111,7 +153,8 @@ function UserEditProfile() {
   }, [responseError]);
 
   const avatarPreview =
-    profilePicUpload?.dataUrl || resolveAssetUrl(user?.profileImage);
+    profilePicUpload?.dataUrl ||
+    (!removeProfilePic ? resolveAssetUrl(user?.profileImage) : "");
   const kycStatus = user?.kycStatus || "unverified";
 
   return (
@@ -165,16 +208,30 @@ function UserEditProfile() {
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-sm font-semibold text-zinc-900">Profile Picture</p>
-            <label className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold bg-black text-white px-3 py-1.5 rounded-lg cursor-pointer hover:bg-zinc-800">
-              <Camera size={14} />
-              Upload Photo
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handleProfilePicChange}
-                className="hidden"
-              />
-            </label>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold bg-black text-white px-3 py-1.5 rounded-lg cursor-pointer hover:bg-zinc-800">
+                <Camera size={14} />
+                Upload Photo
+                <input
+                  ref={profilePicInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleProfilePicChange}
+                  className="hidden"
+                />
+              </label>
+              {avatarPreview && (
+                <button
+                  type="button"
+                  disabled={deletingPhoto}
+                  onClick={handleDeleteProfilePic}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold bg-red-50 text-red-600 border border-red-200 px-3 py-1.5 rounded-lg cursor-pointer hover:bg-red-100 disabled:opacity-60"
+                >
+                  <Trash2 size={14} />
+                  {deletingPhoto ? "Deleting..." : "Delete Photo"}
+                </button>
+              )}
+            </div>
           </div>
         </div>
 

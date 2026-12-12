@@ -177,7 +177,6 @@ function NewRide({
   error,
 }) {
   const [now, setNow] = useState(Date.now());
-  const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
     if (showBtn !== "accept" || pendingRides.length === 0) return;
@@ -200,27 +199,46 @@ function NewRide({
 
   const currencySymbol = rideData?.currency?.symbol || "₦";
   const ridesToDisplay = pendingRides;
+  const hasActiveTrip = showBtn === "otp" || showBtn === "end-ride";
+
+  if (!showPanel) {
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          if (showPreviousPanel) showPreviousPanel(false);
+          setShowPanel(true);
+        }}
+        title="Expand ride requests / trip panel"
+        aria-label="Expand ride requests / trip panel"
+        className="absolute bottom-2 right-4 z-30 flex items-center gap-1.5 bg-white hover:bg-zinc-50 text-zinc-700 px-3.5 py-2 rounded-full shadow-md border border-zinc-200 cursor-pointer"
+      >
+        {showBtn === "accept" && ridesToDisplay.length > 0 && (
+          <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-green-600 text-white text-[11px] font-bold">
+            {ridesToDisplay.length}
+          </span>
+        )}
+        {hasActiveTrip && (
+          <span className="w-2.5 h-2.5 rounded-full bg-green-600 animate-pulse" />
+        )}
+        <ChevronUp size={20} strokeWidth={2.5} />
+      </button>
+    );
+  }
 
   return (
-    <div
-      className={`${
-        showPanel
-          ? collapsed
-            ? "bottom-0 translate-y-[calc(100%-44px)]"
-            : "bottom-0 translate-y-0"
-          : "-bottom-[75%]"
-      } transition-all duration-300 absolute bg-white w-full rounded-t-xl p-4 pt-0 max-h-[75vh] overflow-y-auto shadow-lg z-20`}
-    >
-      <div
-        onClick={() => setCollapsed((prev) => !prev)}
-        className="flex justify-center py-2.5 cursor-pointer sticky top-0 bg-white z-10"
-        title={collapsed ? "Expand" : "Minimize"}
-      >
-        {collapsed ? (
-          <ChevronUp strokeWidth={2.5} className="text-zinc-500" />
-        ) : (
-          <ChevronDown strokeWidth={2.5} className="text-zinc-400" />
-        )}
+    <div className="bottom-0 translate-y-0 transition-all duration-300 absolute bg-white w-full rounded-t-xl p-4 pt-2 pb-14 max-h-[75vh] overflow-y-auto shadow-lg z-20">
+      {/* Right collapse arrow for Ride Requests / Active Trip modal */}
+      <div className="flex justify-end sticky top-0 bg-white z-10 pb-1">
+        <button
+          type="button"
+          onClick={() => setShowPanel(false)}
+          title="Collapse ride panel"
+          aria-label="Collapse ride panel"
+          className="p-1.5 -mr-1 rounded-full hover:bg-zinc-100 text-zinc-500 cursor-pointer"
+        >
+          <ChevronDown size={22} strokeWidth={2.5} />
+        </button>
       </div>
       {showBtn === "accept" ? (
         <div className="space-y-3">
@@ -228,29 +246,25 @@ function NewRide({
             <h1 className="text-base font-bold">
               Nearby Ride Requests ({ridesToDisplay.length})
             </h1>
-            <button
-              type="button"
-              onClick={() => {
-                setShowPanel(false);
-                showPreviousPanel(true);
-              }}
-              className="text-xs text-zinc-500 underline"
-            >
-              Hide
-            </button>
           </div>
 
-          {ridesToDisplay.map((ride) => (
-            <PendingRideCard
-              key={ride._id}
-              ride={ride}
-              now={now}
-              loading={loading}
-              onAccept={acceptRide}
-              onCounter={sendCounterBid}
-              onIgnore={ignorePendingRide}
-            />
-          ))}
+          {ridesToDisplay.length === 0 ? (
+            <p className="text-xs text-zinc-500 py-4 text-center bg-zinc-50 rounded-xl border border-zinc-200">
+              No nearby ride requests right now. Stay online to receive new requests.
+            </p>
+          ) : (
+            ridesToDisplay.map((ride) => (
+              <PendingRideCard
+                key={ride._id}
+                ride={ride}
+                now={now}
+                loading={loading}
+                onAccept={acceptRide}
+                onCounter={sendCounterBid}
+                onIgnore={ignorePendingRide}
+              />
+            ))
+          )}
         </div>
       ) : (
         <div>

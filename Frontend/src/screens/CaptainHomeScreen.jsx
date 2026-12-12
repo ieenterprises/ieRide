@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import map from "/map.png";
 import axios from "axios";
 import { useCaptain } from "../contexts/CaptainContext";
-import { LocateFixed, MapPin, Phone, User, Wallet } from "lucide-react";
+import { ChevronDown, ChevronUp, LocateFixed, MapPin, Phone, User, Wallet } from "lucide-react";
 import { SocketDataContext } from "../contexts/SocketContext";
 import { NewRide, RideMap, Sidebar } from "../components";
 import DriverWalletModal from "../components/DriverWalletModal";
@@ -128,14 +128,12 @@ function CaptainHomeScreen() {
     }
   };
 
-  // Panels
-  const [showCaptainDetailsPanel, setShowCaptainDetailsPanel] = useState(true);
-  const [showNewRidePanel, setShowNewRidePanel] = useState(
-    JSON.parse(localStorage.getItem("captain_showPanel")) || false
-  );
-  const [showBtn, setShowBtn] = useState(
-    JSON.parse(localStorage.getItem("captain_showBtn")) || "accept"
-  );
+  // Panels: Driver Details (left arrow, expanded by default) & Ride Requests/Trip (right arrow)
+  const initialShowBtn = JSON.parse(localStorage.getItem("captain_showBtn")) || "accept";
+  const hasActiveTripOnLoad = initialShowBtn === "otp" || initialShowBtn === "end-ride";
+  const [showBtn, setShowBtn] = useState(initialShowBtn);
+  const [showCaptainDetailsPanel, setShowCaptainDetailsPanel] = useState(!hasActiveTripOnLoad);
+  const [showNewRidePanel, setShowNewRidePanel] = useState(hasActiveTripOnLoad);
 
   const acceptRide = async (targetRide) => {
     const rideToAccept = targetRide || newRide;
@@ -155,6 +153,8 @@ function CaptainHomeScreen() {
         setNewRide(response.data || rideToAccept);
         setPendingRides((prev) => prev.filter((r) => r._id !== rideToAccept._id));
         setShowBtn("otp");
+        setShowCaptainDetailsPanel(false);
+        setShowNewRidePanel(true);
         try {
           const coordsParams =
             rideToAccept.pickupLat != null && rideToAccept.pickupLng != null
@@ -533,6 +533,7 @@ function CaptainHomeScreen() {
       });
       if (showBtn === "accept") {
         setNewRide(rideWithExpiry);
+        setShowCaptainDetailsPanel(false);
         setShowNewRidePanel(true);
       }
     };
@@ -571,6 +572,7 @@ function CaptainHomeScreen() {
         });
       });
       if (showBtn === "accept") {
+        setShowCaptainDetailsPanel(false);
         setShowNewRidePanel(true);
       }
       setNewRide((prev) => {
@@ -590,6 +592,7 @@ function CaptainHomeScreen() {
       setNewRide(acceptedRide);
       setPendingRides((prev) => prev.filter((r) => r._id !== acceptedRide._id));
       setShowBtn("otp");
+      setShowCaptainDetailsPanel(false);
       setShowNewRidePanel(true);
       try {
         const coordsParams =
@@ -979,8 +982,20 @@ function CaptainHomeScreen() {
         </div>
       )}
 
-      {showCaptainDetailsPanel && (
-        <div className="absolute bottom-0 flex flex-col justify-start p-4 pb-14 gap-2 rounded-t-lg bg-white h-fit w-full shadow-lg z-10">
+      {showCaptainDetailsPanel ? (
+        <div className="absolute bottom-0 flex flex-col justify-start p-4 pt-2 pb-14 gap-2 rounded-t-xl bg-white h-fit w-full shadow-lg z-20 transition-all duration-300">
+          {/* Left collapse arrow for Driver Details modal */}
+          <div className="flex justify-start">
+            <button
+              type="button"
+              onClick={() => setShowCaptainDetailsPanel(false)}
+              title="Collapse driver panel"
+              aria-label="Collapse driver panel"
+              className="p-1.5 -ml-1 rounded-full hover:bg-zinc-100 text-zinc-500 cursor-pointer"
+            >
+              <ChevronDown size={22} strokeWidth={2.5} />
+            </button>
+          </div>
           {/* Driver details */}
           <div className="flex justify-between items-center">
             <div className="flex items-center gap-3">
@@ -1119,8 +1134,21 @@ function CaptainHomeScreen() {
               }
               alt="Driver picture"
             />
-    </div>
-    </div>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setShowNewRidePanel(false);
+            setShowCaptainDetailsPanel(true);
+          }}
+          title="Expand driver panel"
+          aria-label="Expand driver panel"
+          className="absolute bottom-2 left-4 z-30 flex items-center justify-center bg-white hover:bg-zinc-50 text-zinc-700 px-3.5 py-2 rounded-full shadow-md border border-zinc-200 cursor-pointer"
+        >
+          <ChevronUp size={20} strokeWidth={2.5} />
+        </button>
       )}
 
       <NewRide

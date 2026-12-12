@@ -4,7 +4,7 @@ const captainService = require("../services/captain.service");
 const { validationResult } = require("express-validator");
 const blacklistTokenModel = require("../models/blacklistToken.model");
 const walletService = require("../services/wallet.service");
-const { isAdminAccount, saveBase64Upload } = require("../lib/admin");
+const { isAdminAccount, saveBase64Upload, deleteUploadedUrl } = require("../lib/admin");
 const { getCurrencyForCountry } = require("../lib/currency");
 const jwt = require("jsonwebtoken");
 
@@ -126,9 +126,20 @@ module.exports.updateCaptainProfile = asyncHandler(async (req, res) => {
 
   if (captainData?.profileImageUpload?.dataUrl) {
     const savedPic = await saveBase64Upload(captainData.profileImageUpload);
-    if (savedPic) updateFields.profileImage = savedPic.url;
+    if (savedPic) {
+      if (req.captain.profileImage && req.captain.profileImage !== savedPic.url) {
+        await deleteUploadedUrl(req.captain.profileImage);
+      }
+      updateFields.profileImage = savedPic.url;
+    }
+  } else if (captainData?.removeProfileImage) {
+    if (req.captain.profileImage) {
+      await deleteUploadedUrl(req.captain.profileImage);
+    }
+    updateFields.profileImage = "";
   }
   delete updateFields.profileImageUpload;
+  delete updateFields.removeProfileImage;
 
   if (countryChanged) {
     const nextCurr = getCurrencyForCountry(nextCountry).code;
@@ -198,6 +209,28 @@ module.exports.updateCaptainProfile = asyncHandler(async (req, res) => {
   res.status(200).json({
     message: "Profile updated successfully",
     user: captainObj,
+  });
+});
+
+module.exports.deleteCaptainProfileImage = asyncHandler(async (req, res) => {
+  if (req.captain.profileImage) {
+    await deleteUploadedUrl(req.captain.profileImage);
+  }
+  const updatedCaptainData = await captainModel.findOneAndUpdate(
+    { _id: req.captain._id },
+    { profileImage: "" },
+    { new: true }
+  );
+  const captainObj =
+    typeof updatedCaptainData?.toObject === "function"
+      ? updatedCaptainData.toObject()
+      : { ...updatedCaptainData };
+  captainObj.isAdmin = isAdminAccount(captainObj);
+
+  res.status(200).json({
+    message: "Profile picture deleted successfully",
+    user: captainObj,
+    captain: captainObj,
   });
 });
 

@@ -26,6 +26,8 @@ router.post("/update", authUser,
     userController.updateUserProfile
 );
 
+router.delete("/profile-image", authUser, userController.deleteUserProfileImage);
+
 router.get("/profile", authUser, userController.userProfile);
 
 router.get("/logout", authUser, userController.logoutUser);

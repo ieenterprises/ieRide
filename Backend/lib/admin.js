@@ -1,4 +1,6 @@
-const { saveFile } = require("./storage");
+const path = require("path");
+const { saveFile, deleteFile, ensureUploadDir } = require("./storage");
+const { getBackendMode } = require("./backend-config");
 
 function getAdminEmails() {
   const combined = [
@@ -76,8 +78,30 @@ async function saveBase64Upload(fileObj) {
   };
 }
 
+async function deleteUploadedUrl(url) {
+  if (!url || typeof url !== "string") return;
+  try {
+    if (url.startsWith("/uploads/")) {
+      const rawName = decodeURIComponent(url.replace(/^\/uploads\//, ""));
+      const safeName = path.basename(rawName);
+      if (!safeName) return;
+      if (getBackendMode() === "firebase") {
+        await deleteFile(`uploads/${safeName}`);
+      } else {
+        const dir = ensureUploadDir();
+        await deleteFile(path.join(dir, safeName));
+      }
+    } else if (url.startsWith("uploads/")) {
+      await deleteFile(url);
+    }
+  } catch {
+    // Non-fatal cleanup
+  }
+}
+
 module.exports = {
   isAdminAccount,
   ensureAdminAccount,
   saveBase64Upload,
+  deleteUploadedUrl,
 };

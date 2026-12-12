@@ -3,7 +3,7 @@ const userModel = require("../models/user.model");
 const userService = require("../services/user.service");
 const { validationResult } = require("express-validator");
 const blacklistTokenModel = require("../models/blacklistToken.model");
-const { isAdminAccount, saveBase64Upload } = require("../lib/admin");
+const { isAdminAccount, saveBase64Upload, deleteUploadedUrl } = require("../lib/admin");
 const { getCurrencyForCountry } = require("../lib/currency");
 const jwt = require("jsonwebtoken");
 
@@ -157,7 +157,16 @@ module.exports.updateUserProfile = asyncHandler(async (req, res) => {
     return res.status(400).json(errors.array());
   }
 
-  const { fullname, phone, country, idType, idNumber, profileImageUpload, idDocumentUpload } = req.body;
+  const {
+    fullname,
+    phone,
+    country,
+    idType,
+    idNumber,
+    profileImageUpload,
+    removeProfileImage,
+    idDocumentUpload,
+  } = req.body;
   const updateFields = {
     fullname,
     phone,
@@ -197,7 +206,17 @@ module.exports.updateUserProfile = asyncHandler(async (req, res) => {
 
   if (profileImageUpload?.dataUrl) {
     const savedPic = await saveBase64Upload(profileImageUpload);
-    if (savedPic) updateFields.profileImage = savedPic.url;
+    if (savedPic) {
+      if (req.user.profileImage && req.user.profileImage !== savedPic.url) {
+        await deleteUploadedUrl(req.user.profileImage);
+      }
+      updateFields.profileImage = savedPic.url;
+    }
+  } else if (removeProfileImage) {
+    if (req.user.profileImage) {
+      await deleteUploadedUrl(req.user.profileImage);
+    }
+    updateFields.profileImage = "";
   }
 
   const updatedUserData = await userModel.findOneAndUpdate(
@@ -215,6 +234,26 @@ module.exports.updateUserProfile = asyncHandler(async (req, res) => {
   res
     .status(200)
     .json({ message: "Profile updated successfully", user: userObj });
+});
+
+module.exports.deleteUserProfileImage = asyncHandler(async (req, res) => {
+  if (req.user.profileImage) {
+    await deleteUploadedUrl(req.user.profileImage);
+  }
+  const updatedUserData = await userModel.findOneAndUpdate(
+    { _id: req.user._id },
+    { profileImage: "" },
+    { new: true }
+  );
+  const userObj =
+    typeof updatedUserData?.toObject === "function"
+      ? updatedUserData.toObject()
+      : { ...updatedUserData };
+  userObj.isAdmin = isAdminAccount(userObj);
+
+  res
+    .status(200)
+    .json({ message: "Profile picture deleted successfully", user: userObj });
 });
 
 module.exports.logoutUser = asyncHandler(async (req, res) => {

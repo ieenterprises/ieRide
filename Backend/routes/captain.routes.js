@@ -26,6 +26,8 @@ router.post("/update",
     captainController.updateCaptainProfile
 );
 
+router.delete("/profile-image", authCaptain, captainController.deleteCaptainProfileImage);
+
 router.get("/profile", authCaptain, captainController.captainProfile);
 
 router.get("/wallet", authCaptain, captainController.getCaptainWallet);
