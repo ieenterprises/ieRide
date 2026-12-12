@@ -25,6 +25,8 @@ const mapsRoutes = require("./routes/maps.routes");
 const rideRoutes = require("./routes/ride.routes");
 const mailRoutes = require("./routes/mail.routes");
 const adminRoutes = require("./routes/admin.routes");
+const paymentRoutes = require("./routes/payment.routes");
+const { startExchangeRateAutoRefresh } = require("./services/exchangeRate.service");
 const keepServerRunning = require("./services/active.service");
 const dbStream = require("./services/logging.service");
 const { getBackendMode, getUploadDir } = require("./lib/backend-config");
@@ -49,7 +51,14 @@ app.use(
   })
 );
 app.use(cookieParser());
-app.use(express.json({ limit: "25mb" }));
+app.use(
+  express.json({
+    limit: "25mb",
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true, limit: "25mb" }));
 
 ensureUploadDir();
@@ -115,6 +124,7 @@ app.use("/map", mapsRoutes);
 app.use("/ride", rideRoutes);
 app.use("/mail", mailRoutes);
 app.use("/admin", adminRoutes);
+app.use("/payment", paymentRoutes);
 
 // Serve built React frontend when running inside the unified Docker/Render container
 const frontendDistPath = path.join(__dirname, "..", "Frontend", "dist");
@@ -139,4 +149,5 @@ app.use((err, req, res, _next) => {
 server.listen(PORT, () => {
   console.log(`ieRide server listening on port ${PORT} (backend: ${getBackendMode()})`);
   ensureAdminAccount();
+  startExchangeRateAutoRefresh();
 });

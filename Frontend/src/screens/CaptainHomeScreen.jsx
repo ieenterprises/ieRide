@@ -18,6 +18,12 @@ import {
 } from "../utils/geo";
 import NavigationHud from "../components/NavigationHud";
 import { computeLiveNavigationState } from "../utils/navigation";
+import {
+  buildPaystackCallbackUrl,
+  consumePaystackRedirectReference,
+  openPaystackCheckout,
+  verifyPaystackReference,
+} from "../utils/paystack";
 
 const defaultRideData = {
   user: {
@@ -97,6 +103,7 @@ function CaptainHomeScreen() {
   });
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [walletLoading, setWalletLoading] = useState(false);
+  const [onlinePaymentPrompt, setOnlinePaymentPrompt] = useState("");
 
   const fetchWallet = async () => {
     if (!token) return;
@@ -113,20 +120,55 @@ function CaptainHomeScreen() {
   const handleWalletTopUp = async (amount, onSuccess) => {
     try {
       setWalletLoading(true);
-      const res = await axios.post(
-        `${import.meta.env.VITE_SERVER_URL}/captain/wallet/topup`,
-        { amount },
+      const initRes = await axios.post(
+        `${import.meta.env.VITE_SERVER_URL}/payment/wallet/initialize`,
+        { amount, callbackUrl: buildPaystackCallbackUrl() },
         { headers: { token } }
       );
-      if (res.data) setWallet(res.data);
+      const checkout = initRes.data || {};
+      const { reference } = await openPaystackCheckout({
+        accessCode: checkout.accessCode,
+        authorizationUrl: checkout.authorizationUrl,
+        reference: checkout.reference,
+      });
+      const verified = await verifyPaystackReference(reference);
+      if (verified?.wallet) setWallet(verified.wallet);
+      else fetchWallet();
       if (onSuccess) onSuccess();
-      showAlert("Wallet Credited", `Added ${currency.symbol} ${amount} to your Driver Wallet.`, "success");
+      const fxNote =
+        checkout.chargedCurrency && checkout.chargedCurrency !== checkout.originalCurrency
+          ? ` (charged ${checkout.chargedCurrency} ${Number(checkout.chargedAmount).toLocaleString()} at live rate)`
+          : "";
+      showAlert(
+        "Wallet Credited",
+        `Added ${currency.symbol} ${Number(amount).toLocaleString()} to your Driver Wallet via Paystack${fxNote}.`,
+        "success"
+      );
     } catch (err) {
-      showAlert("Top Up Failed", err.response?.data?.message || "Could not top up wallet.", "failure");
+      if (err?.cancelled) {
+        showAlert("Payment Cancelled", "Paystack checkout was closed before payment.", "info");
+      } else {
+        showAlert("Top Up Failed", err.response?.data?.message || err.message || "Could not top up wallet.", "failure");
+      }
     } finally {
       setWalletLoading(false);
     }
   };
+
+  // Verify Paystack redirect returns (used when inline popup is unavailable, e.g. inside the mobile/desktop apps)
+  useEffect(() => {
+    const ref = consumePaystackRedirectReference();
+    if (!ref || !token) return;
+    verifyPaystackReference(ref)
+      .then((res) => {
+        if (res?.wallet) setWallet(res.wallet);
+        else fetchWallet();
+        showAlert("Payment Confirmed", "Your Paystack payment was verified successfully.", "success");
+      })
+      .catch((err) =>
+        showAlert("Verification Failed", err.response?.data?.message || "Could not verify payment.", "failure")
+      );
+  }, []);
 
   // Panels: Driver Details (left arrow, expanded by default) & Ride Requests/Trip (right arrow)
   const initialShowBtn = JSON.parse(localStorage.getItem("captain_showBtn")) || "accept";
@@ -223,7 +265,7 @@ function CaptainHomeScreen() {
     }
   };
 
-  const endRide = async () => {
+  const endRide = async (collectedCashInstead = false) => {
     try {
       if (newRide._id != "") {
         setLoading(true);
@@ -231,6 +273,7 @@ function CaptainHomeScreen() {
           `${import.meta.env.VITE_SERVER_URL}/ride/end-ride`,
           {
             rideId: newRide._id,
+            collectedCashInstead: collectedCashInstead === true,
           },
           {
             headers: {
@@ -238,6 +281,7 @@ function CaptainHomeScreen() {
             },
           }
         );
+        setOnlinePaymentPrompt("");
         setRideStarted(false);
         setUserLiveLocation(null);
         setRouteCoords([]);
@@ -266,6 +310,11 @@ function CaptainHomeScreen() {
       }
     } catch (err) {
       setLoading(false);
+      if (err.response?.data?.code === "ONLINE_PAYMENT_REQUIRED") {
+        setOnlinePaymentPrompt(err.response.data.message);
+      } else {
+        showAlert("Could Not End Ride", err.response?.data?.message || "Please try again.", "failure");
+      }
       Console.log(err);
     }
   };
@@ -624,12 +673,21 @@ function CaptainHomeScreen() {
       }
     };
 
+    const onRidePaymentUpdated = ({ rideId, paymentStatus }) => {
+      if (rideId && rideId === newRide?._id && paymentStatus === "paid_online") {
+        setNewRide((prev) => (prev?._id === rideId ? { ...prev, paymentStatus, paymentMethod: "Card" } : prev));
+        setOnlinePaymentPrompt("");
+        showAlert("Rider Paid Online", "The rider's Paystack payment was confirmed. You can end the ride.", "success");
+      }
+    };
+
     socket.on("new-ride", onNewRide);
     socket.on("ride-cancelled", onRideCancelled);
     socket.on("ride-closed", onRideClosed);
     socket.on("ride-bid-updated", onRideBidUpdated);
     socket.on("bid-accepted", onBidAccepted);
     socket.on("user-location-updated", onUserLocationUpdated);
+    socket.on("ride-payment-updated", onRidePaymentUpdated);
 
     return () => {
       socket.off("connect", joinCaptain);
@@ -639,6 +697,7 @@ function CaptainHomeScreen() {
       socket.off("ride-bid-updated", onRideBidUpdated);
       socket.off("bid-accepted", onBidAccepted);
       socket.off("user-location-updated", onUserLocationUpdated);
+      socket.off("ride-payment-updated", onRidePaymentUpdated);
     };
   }, [captain, showBtn, newRide?._id]);
 
@@ -1179,7 +1238,45 @@ function CaptainHomeScreen() {
         currencySymbol={currency.symbol}
         onTopUp={handleWalletTopUp}
         loading={walletLoading}
+        token={token}
+        onWalletUpdated={(data) => {
+          if (data) setWallet((prev) => ({ ...prev, ...data }));
+        }}
       />
+
+      {onlinePaymentPrompt && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl p-5 space-y-3">
+            <h3 className="text-base font-bold text-zinc-900">Awaiting Online Payment</h3>
+            <p className="text-xs text-zinc-600 leading-relaxed">{onlinePaymentPrompt}</p>
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => endRide(false)}
+                className="w-full py-2.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-sm font-semibold disabled:opacity-60"
+              >
+                Check Again (Rider Paid)
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => endRide(true)}
+                className="w-full py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-semibold disabled:opacity-60"
+              >
+                Collected Cash Instead
+              </button>
+              <button
+                type="button"
+                onClick={() => setOnlinePaymentPrompt("")}
+                className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-sm font-semibold"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

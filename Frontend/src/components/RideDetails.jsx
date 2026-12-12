@@ -51,10 +51,16 @@ function RideDetails({
   driverBids = [],
   acceptDriverBid,
   declineDriverBid,
+  payRideOnline,
+  payingOnline = false,
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const effectivePaymentMethod = confirmedRideData?.paymentMethod || paymentMethod;
+  const isPaidOnline = confirmedRideData?.paymentStatus === "paid_online";
+  const canPayOnline =
+    Boolean(confirmedRideData?._id) && effectivePaymentMethod === "Card" && !isPaidOnline && payRideOnline;
 
   const handleShareDriver = async () => {
     if (!confirmedRideData?._id) return;
@@ -284,6 +290,24 @@ function RideDetails({
                   Save PDF
                 </button>
               </div>
+              {canPayOnline && (
+                <button
+                  type="button"
+                  disabled={payingOnline}
+                  onClick={payRideOnline}
+                  className="w-full flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 text-white font-semibold text-sm py-2.5 rounded-lg transition-colors disabled:opacity-60"
+                >
+                  <CreditCard size={16} />
+                  {payingOnline
+                    ? "Opening Paystack..."
+                    : `Pay Online Now · ${currencySymbol} ${confirmedRideData?.fare ?? ""}`}
+                </button>
+              )}
+              {isPaidOnline && (
+                <div className="w-full text-center bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold text-xs py-2 rounded-lg">
+                  Paid online via Paystack ✓
+                </div>
+              )}
             </div>
           )}
           <div className="mb-2">

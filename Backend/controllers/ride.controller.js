@@ -281,10 +281,14 @@ module.exports.endRide = async (req, res) => {
     return res.status(400).json({ errors: errors.array() });
   }
 
-  const { rideId } = req.body;
+  const { rideId, collectedCashInstead } = req.body;
 
   try {
-    const ride = await rideService.endRide({ rideId, captain: req.captain });
+    const ride = await rideService.endRide({
+      rideId,
+      captain: req.captain,
+      collectedCashInstead: Boolean(collectedCashInstead),
+    });
 
     sendMessageToAccount("user", ride.user?._id || ride.user, ride.user?.socketId, {
       event: "ride-ended",
@@ -293,6 +297,12 @@ module.exports.endRide = async (req, res) => {
 
     return res.status(200).json(ride);
   } catch (err) {
+    if (err.code === "ONLINE_PAYMENT_REQUIRED") {
+      return res.status(402).json({
+        code: "ONLINE_PAYMENT_REQUIRED",
+        message: err.message,
+      });
+    }
     return res.status(500).json({ message: err.message });
   }
 };

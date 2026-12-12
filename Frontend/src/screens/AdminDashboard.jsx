@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ExternalLink,
   FileText,
+  Landmark,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -37,6 +38,46 @@ function AdminDashboard() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [previewDoc, setPreviewDoc] = useState(null);
+  const [payouts, setPayouts] = useState([]);
+  const [payoutBusyId, setPayoutBusyId] = useState(null);
+
+  const fetchPayouts = async () => {
+    try {
+      const res = await axios.get(`${import.meta.env.VITE_SERVER_URL}/admin/payouts`, {
+        headers: { token },
+      });
+      setPayouts(Array.isArray(res.data?.payouts) ? res.data.payouts : []);
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  const handlePayoutAction = async (payoutId, action) => {
+    let note = "";
+    if (action === "reject") {
+      note = window.prompt("Reason for rejecting this payout (amount will be refunded to the driver's wallet):", "") || "";
+    }
+    if (action === "complete" && !window.confirm("Confirm you have already sent this money to the driver's bank account?")) {
+      return;
+    }
+    if (action === "transfer" && !window.confirm("Send this payout now from your Paystack balance?")) {
+      return;
+    }
+    try {
+      setPayoutBusyId(payoutId);
+      await axios.post(
+        `${import.meta.env.VITE_SERVER_URL}/admin/payouts/resolve`,
+        { payoutId, action, note },
+        { headers: { token } }
+      );
+      fetchPayouts();
+      fetchOverview();
+    } catch (err) {
+      alert(err.response?.data?.message || "Could not update payout");
+    } finally {
+      setPayoutBusyId(null);
+    }
+  };
 
   const fetchOverview = async () => {
     try {
@@ -55,6 +96,7 @@ function AdminDashboard() {
 
   useEffect(() => {
     fetchOverview();
+    fetchPayouts();
   }, []);
 
   const handleKycDecision = async (accountType, accountId, status) => {
@@ -190,7 +232,10 @@ function AdminDashboard() {
         </div>
         <button
           type="button"
-          onClick={fetchOverview}
+          onClick={() => {
+            fetchOverview();
+            fetchPayouts();
+          }}
           className="p-2 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-zinc-800"
           title="Refresh"
         >
@@ -204,6 +249,11 @@ function AdminDashboard() {
           { id: "overview", label: "Revenue", icon: TrendingUp },
           { id: "users", label: `Users (${data?.users?.length || 0})`, icon: Users },
           { id: "drivers", label: `Drivers (${data?.drivers?.length || 0})`, icon: Car },
+          {
+            id: "payouts",
+            label: `Payouts (${payouts.filter((p) => p.status === "pending" || p.status === "processing").length})`,
+            icon: Landmark,
+          },
         ].map((t) => {
           const Icon = t.icon;
           const active = tab === t.id;
@@ -237,7 +287,7 @@ function AdminDashboard() {
             </option>
           ))}
         </select>
-        {tab !== "overview" && (
+        {tab !== "overview" && tab !== "payouts" && (
           <input
             type="text"
             value={search}
@@ -283,6 +333,37 @@ function AdminDashboard() {
                 </div>
               </div>
             </div>
+
+            {data.liveRates?.featuredRates && (
+              <div className="bg-white p-4 rounded-xl border border-zinc-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-zinc-500">
+                    Live Exchange Rates (1 USD)
+                  </h3>
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                      data.liveRates.isLive ? "bg-emerald-100 text-emerald-800" : "bg-zinc-100 text-zinc-600"
+                    }`}
+                  >
+                    {data.liveRates.isLive ? "● Live" : "Offline fallback"}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 text-xs">
+                  {Object.entries(data.liveRates.featuredRates)
+                    .filter(([code]) => code !== "USD")
+                    .map(([code, rate]) => (
+                      <div key={code} className="bg-zinc-50 border border-zinc-200 rounded-lg p-2 text-center">
+                        <p className="text-[10px] text-zinc-500 font-semibold">{code}</p>
+                        <p className="font-bold text-zinc-900">{Number(rate).toLocaleString()}</p>
+                      </div>
+                    ))}
+                </div>
+                <p className="text-[10px] text-zinc-400">
+                  Source: {data.liveRates.source} · Updated{" "}
+                  {data.liveRates.updatedAt ? new Date(data.liveRates.updatedAt).toLocaleString() : "—"} · auto-refreshes every 15 min
+                </p>
+              </div>
+            )}
 
             {filteredCountryRevenue.length > 0 && (
               <div className="bg-white p-4 rounded-xl border border-zinc-200 space-y-2.5">
@@ -370,6 +451,90 @@ function AdminDashboard() {
               </div>
             </div>
           </>
+        ) : tab === "payouts" ? (
+          payouts.length === 0 ? (
+            <p className="text-center text-sm text-zinc-500 py-10">No driver payout requests yet.</p>
+          ) : (
+            payouts
+              .filter((p) => matchesCountry(p.driverCountry))
+              .map((p) => {
+                const isOpen = p.status === "pending" || p.status === "processing";
+                const sym = getCurrencySymbol ? getCurrencySymbol(p.currency) : "";
+                return (
+                  <div key={p._id} className="bg-white p-3.5 rounded-xl border border-zinc-200 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-zinc-900 truncate">{p.driverName}</p>
+                        <p className="text-[11px] text-zinc-500 truncate">
+                          {p.driverEmail} · {p.driverPhone || "No phone"}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="text-base font-bold text-zinc-900">
+                          {sym || p.currency} {Number(p.amount || 0).toLocaleString()}
+                        </p>
+                        <span
+                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                            p.status === "completed"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : p.status === "rejected"
+                              ? "bg-red-100 text-red-700"
+                              : p.status === "processing"
+                              ? "bg-blue-100 text-blue-800"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {p.status}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="text-xs bg-zinc-50 p-2 rounded-lg grid grid-cols-2 gap-1">
+                      <div><span className="text-zinc-500">Bank:</span> <strong>{p.bankDetails?.bankName}</strong></div>
+                      <div><span className="text-zinc-500">Account:</span> <strong>{p.bankDetails?.accountNumber}</strong></div>
+                      <div className="col-span-2"><span className="text-zinc-500">Name:</span> <strong>{p.bankDetails?.accountName}</strong></div>
+                      {p.bankDetails?.swiftCode && (
+                        <div className="col-span-2"><span className="text-zinc-500">SWIFT/BIC:</span> <strong>{p.bankDetails.swiftCode}</strong></div>
+                      )}
+                      <div className="col-span-2 text-[11px] text-zinc-500">
+                        Requested {p.createdAt ? new Date(p.createdAt).toLocaleString() : ""}
+                        {p.gatewayRef ? ` · Ref: ${p.gatewayRef}` : ""}
+                        {p.note ? ` · ${p.note}` : ""}
+                      </div>
+                    </div>
+                    {isOpen && (
+                      <div className="flex flex-wrap gap-2">
+                        {p.currency === "NGN" && p.bankDetails?.bankCode && p.status === "pending" && (
+                          <button
+                            type="button"
+                            disabled={payoutBusyId === p._id}
+                            onClick={() => handlePayoutAction(p._id, "transfer")}
+                            className="px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-white text-xs font-semibold disabled:opacity-60"
+                          >
+                            Pay via Paystack
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={payoutBusyId === p._id}
+                          onClick={() => handlePayoutAction(p._id, "complete")}
+                          className="px-3 py-1.5 rounded-lg bg-black hover:bg-zinc-800 text-white text-xs font-semibold disabled:opacity-60"
+                        >
+                          Mark Paid
+                        </button>
+                        <button
+                          type="button"
+                          disabled={payoutBusyId === p._id}
+                          onClick={() => handlePayoutAction(p._id, "reject")}
+                          className="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold disabled:opacity-60"
+                        >
+                          Reject & Refund
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+          )
         ) : tab === "users" ? (
           filteredUsers.map((u) => (
             <div key={u._id} className="bg-white p-3.5 rounded-xl border border-zinc-200 space-y-2">

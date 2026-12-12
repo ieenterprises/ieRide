@@ -27,6 +27,12 @@ import {
 } from "../utils/geo";
 import NavigationHud from "../components/NavigationHud";
 import { computeLiveNavigationState } from "../utils/navigation";
+import {
+  buildPaystackCallbackUrl,
+  consumePaystackRedirectReference,
+  openPaystackCheckout,
+  verifyPaystackReference,
+} from "../utils/paystack";
 
 function UserHomeScreen() {
   const token = localStorage.getItem("token"); // this token is in use
@@ -310,6 +316,79 @@ function UserHomeScreen() {
   const declineDriverBid = (captainId) => {
     setDriverBids((prev) => prev.filter((b) => b.captainId !== captainId));
   };
+
+  const [payingOnline, setPayingOnline] = useState(false);
+
+  const markRidePaidOnline = (rideId, reference) => {
+    setConfirmedRideData((prev) =>
+      prev && String(prev._id) === String(rideId)
+        ? { ...prev, paymentStatus: "paid_online", paymentMethod: "Card", paymentID: reference || prev.paymentID }
+        : prev
+    );
+  };
+
+  const payRideOnline = async () => {
+    const rideId = confirmedRideData?._id;
+    if (!rideId) return;
+    try {
+      setPayingOnline(true);
+      const initRes = await axios.post(
+        `${import.meta.env.VITE_SERVER_URL}/payment/ride/initialize`,
+        { rideId, callbackUrl: buildPaystackCallbackUrl() },
+        { headers: { token } }
+      );
+      if (initRes.data?.alreadyPaid) {
+        markRidePaidOnline(rideId, initRes.data.reference);
+        showAlert("Already Paid", "This ride has already been paid online.", "success");
+        return;
+      }
+      const checkout = initRes.data || {};
+      const { reference } = await openPaystackCheckout({
+        accessCode: checkout.accessCode,
+        authorizationUrl: checkout.authorizationUrl,
+        reference: checkout.reference,
+      });
+      await verifyPaystackReference(reference);
+      markRidePaidOnline(rideId, reference);
+      const fxNote =
+        checkout.chargedCurrency && checkout.chargedCurrency !== checkout.originalCurrency
+          ? ` Charged ${checkout.chargedCurrency} ${Number(checkout.chargedAmount).toLocaleString()} at the live exchange rate.`
+          : "";
+      showAlert("Payment Successful", `Your ride has been paid online via Paystack.${fxNote}`, "success");
+    } catch (err) {
+      if (err?.cancelled) {
+        showAlert("Payment Cancelled", "Paystack checkout was closed before payment.", "info");
+      } else {
+        showAlert("Payment Failed", err.response?.data?.message || err.message || "Could not complete payment.", "failure");
+      }
+    } finally {
+      setPayingOnline(false);
+    }
+  };
+
+  // Verify Paystack redirect returns (used when inline popup is unavailable, e.g. inside the mobile/desktop apps)
+  useEffect(() => {
+    const ref = consumePaystackRedirectReference();
+    if (!ref) return;
+    verifyPaystackReference(ref)
+      .then((res) => {
+        const rideId = res?.ride?._id;
+        if (rideId) markRidePaidOnline(rideId, ref);
+        showAlert("Payment Confirmed", "Your Paystack payment was verified successfully.", "success");
+      })
+      .catch((err) =>
+        showAlert("Verification Failed", err.response?.data?.message || "Could not verify payment.", "failure")
+      );
+  }, []);
+
+  // Live payment confirmation (e.g. from Paystack webhook) for the active ride
+  useEffect(() => {
+    const onPaymentUpdated = ({ rideId, paymentStatus, paymentID }) => {
+      if (paymentStatus === "paid_online") markRidePaidOnline(rideId, paymentID);
+    };
+    socket.on("ride-payment-updated", onPaymentUpdated);
+    return () => socket.off("ride-payment-updated", onPaymentUpdated);
+  }, []);
 
   const cancelRide = async () => {
     const rideDetails = JSON.parse(localStorage.getItem("rideDetails"));
@@ -1265,6 +1344,8 @@ function UserHomeScreen() {
         driverBids={driverBids}
         acceptDriverBid={acceptDriverBid}
         declineDriverBid={declineDriverBid}
+        payRideOnline={payRideOnline}
+        payingOnline={payingOnline}
         showPanel={showRideDetailsPanel}
         setShowPanel={setShowRideDetailsPanel}
         showPreviousPanel={setShowSelectPaymentPanel}

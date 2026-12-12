@@ -125,6 +125,7 @@ function matchesQuery(record, query = {}) {
 
 function pgTableName(collection) {
   if (collection === "walletTransactions") return "wallet_transactions";
+  if (collection === "payoutRequests") return "payout_requests";
   return collection;
 }
 
@@ -183,6 +184,7 @@ function rowToDoc(collection, row) {
         suspensionInfo: row.suspension_info || null,
         country: row.country || "",
         currency: row.currency || row.wallet_currency || "USD",
+        bankDetails: row.bank_details || null,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       };
@@ -237,6 +239,20 @@ function rowToDoc(collection, row) {
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       };
+    case "payoutRequests":
+      return {
+        _id: row.id,
+        captain: row.captain_id,
+        amount: Number(row.amount),
+        currency: row.currency || "NGN",
+        bankDetails: row.bank_details || {},
+        status: row.status || "pending",
+        gatewayRef: row.gateway_ref || "",
+        walletTxId: row.wallet_tx_id || "",
+        note: row.note || "",
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      };
     case "blacklisted_tokens":
       return { _id: row.id, token: row.token, createdAt: row.created_at };
     default:
@@ -286,8 +302,8 @@ async function pgInsert(collection, doc) {
     );
   } else if (collection === "captains") {
     await pool.query(
-      `INSERT INTO captains (id, firstname, lastname, email, password, phone, socket_id, rides, status, vehicle, location, email_verified, wallet_balance, wallet_currency, debt_limit, rating_avg, rating_count, role, profile_image, id_type, id_number, id_document, vehicle_documents, kyc_status, country, currency, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
+      `INSERT INTO captains (id, firstname, lastname, email, password, phone, socket_id, rides, status, vehicle, location, email_verified, wallet_balance, wallet_currency, debt_limit, rating_avg, rating_count, role, profile_image, id_type, id_number, id_document, vehicle_documents, kyc_status, country, currency, bank_details, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`,
       [
         id,
         full.fullname?.firstname || "",
@@ -315,6 +331,7 @@ async function pgInsert(collection, doc) {
         full.kycStatus || "unverified",
         full.country || "",
         full.currency || full.walletCurrency || "NGN",
+        full.bankDetails ? JSON.stringify(full.bankDetails) : null,
         full.createdAt,
         full.updatedAt,
       ]
@@ -378,6 +395,24 @@ async function pgInsert(collection, doc) {
         full.updatedAt,
       ]
     );
+  } else if (collection === "payoutRequests") {
+    await pool.query(
+      `INSERT INTO payout_requests (id, captain_id, amount, currency, bank_details, status, gateway_ref, wallet_tx_id, note, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [
+        id,
+        String(full.captain),
+        Number(full.amount),
+        full.currency || "NGN",
+        JSON.stringify(full.bankDetails || {}),
+        full.status || "pending",
+        full.gatewayRef || "",
+        full.walletTxId || "",
+        full.note || "",
+        full.createdAt,
+        full.updatedAt,
+      ]
+    );
   } else if (collection === "blacklisted_tokens") {
     await pool.query(
       `INSERT INTO blacklisted_tokens (id, token, created_at) VALUES ($1,$2,$3) ON CONFLICT (token) DO NOTHING`,
@@ -424,7 +459,7 @@ async function pgUpdateById(collection, id, updated) {
     );
   } else if (collection === "captains") {
     await pool.query(
-      `UPDATE captains SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, rides=$8, status=$9, vehicle=$10, location=$11, email_verified=$12, wallet_balance=$13, wallet_currency=$14, debt_limit=$15, rating_avg=$16, rating_count=$17, role=$18, profile_image=$19, id_type=$20, id_number=$21, id_document=$22, vehicle_documents=$23, kyc_status=$24, suspended=$25, suspension_info=$26, country=$27, currency=$28, updated_at=$29 WHERE id=$1`,
+      `UPDATE captains SET firstname=$2, lastname=$3, email=$4, password=$5, phone=$6, socket_id=$7, rides=$8, status=$9, vehicle=$10, location=$11, email_verified=$12, wallet_balance=$13, wallet_currency=$14, debt_limit=$15, rating_avg=$16, rating_count=$17, role=$18, profile_image=$19, id_type=$20, id_number=$21, id_document=$22, vehicle_documents=$23, kyc_status=$24, suspended=$25, suspension_info=$26, country=$27, currency=$28, bank_details=$29, updated_at=$30 WHERE id=$1`,
       [
         id,
         updated.fullname?.firstname || "",
@@ -454,6 +489,7 @@ async function pgUpdateById(collection, id, updated) {
         updated.suspensionInfo ? JSON.stringify(updated.suspensionInfo) : null,
         updated.country || "",
         updated.currency || updated.walletCurrency || "NGN",
+        updated.bankDetails ? JSON.stringify(updated.bankDetails) : null,
         now,
       ]
     );
@@ -503,6 +539,18 @@ async function pgUpdateById(collection, id, updated) {
         updated.status || "completed",
         updated.gatewayRef || "",
         updated.description || "",
+        now,
+      ]
+    );
+  } else if (collection === "payoutRequests") {
+    await pool.query(
+      `UPDATE payout_requests SET status=$2, gateway_ref=$3, note=$4, bank_details=$5, updated_at=$6 WHERE id=$1`,
+      [
+        id,
+        updated.status || "pending",
+        updated.gatewayRef || "",
+        updated.note || "",
+        JSON.stringify(updated.bankDetails || {}),
         now,
       ]
     );

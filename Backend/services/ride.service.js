@@ -216,7 +216,7 @@ module.exports.startRide = async ({ rideId, otp, captain }) => {
   return ride;
 };
 
-module.exports.endRide = async ({ rideId, captain }) => {
+module.exports.endRide = async ({ rideId, captain, collectedCashInstead = false }) => {
   if (!rideId) {
     throw new Error("Ride id is required");
   }
@@ -238,6 +238,13 @@ module.exports.endRide = async ({ rideId, captain }) => {
     throw new Error("Ride not ongoing");
   }
 
+  // Settle wallet FIRST so unpaid online Card rides cannot be marked completed without verified payment or cash confirmation
+  const walletSettlement = await walletService.settleRideWallet({
+    ride,
+    captain,
+    forceCashSettlement: Boolean(collectedCashInstead),
+  });
+
   await rideModel.findOneAndUpdate(
     {
       _id: rideId,
@@ -247,14 +254,10 @@ module.exports.endRide = async ({ rideId, captain }) => {
     }
   );
 
-  let walletSettlement = null;
-  try {
-    walletSettlement = await walletService.settleRideWallet({ ride, captain });
-  } catch (err) {
-    console.error("Wallet settlement error:", err.message);
-  }
-
   const rideObj = typeof ride.toObject === "function" ? ride.toObject() : { ...ride };
+  if (collectedCashInstead) {
+    rideObj.paymentMethod = "Cash";
+  }
   rideObj.walletSettlement = walletSettlement;
   return rideObj;
 };

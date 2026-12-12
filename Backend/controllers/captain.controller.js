@@ -282,6 +282,15 @@ module.exports.topUpCaptainWallet = asyncHandler(async (req, res) => {
     return res.status(400).json({ errors: errors.array() });
   }
 
+  // Free instant credit is disabled once real Paystack payments are configured (prevents unpaid wallet credits)
+  const paystackKey = String(process.env.PAYSTACK_SECRET_KEY || "").trim();
+  if (paystackKey && !paystackKey.startsWith("<")) {
+    return res.status(400).json({
+      message: "Please top up your Driver Wallet securely through Paystack.",
+      code: "USE_PAYSTACK",
+    });
+  }
+
   const { amount, note } = req.body;
   const result = await walletService.topUpCaptainWallet({
     captainId: req.captain._id,

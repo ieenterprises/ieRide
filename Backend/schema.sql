@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS captains (
   suspension_info JSONB,
   country TEXT DEFAULT '',
   currency TEXT DEFAULT 'USD',
+  bank_details JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -86,6 +87,7 @@ ALTER TABLE captains ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT
 ALTER TABLE captains ADD COLUMN IF NOT EXISTS suspension_info JSONB;
 ALTER TABLE captains ADD COLUMN IF NOT EXISTS country TEXT DEFAULT '';
 ALTER TABLE captains ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'USD';
+ALTER TABLE captains ADD COLUMN IF NOT EXISTS bank_details JSONB;
 
 CREATE INDEX IF NOT EXISTS idx_captains_email ON captains (email);
 CREATE INDEX IF NOT EXISTS idx_captains_status ON captains (status);
@@ -164,6 +166,23 @@ CREATE TABLE IF NOT EXISTS wallet_transactions (
 
 CREATE INDEX IF NOT EXISTS idx_wallet_tx_captain_id ON wallet_transactions (captain_id);
 CREATE INDEX IF NOT EXISTS idx_wallet_tx_ride_id ON wallet_transactions (ride_id);
+
+CREATE TABLE IF NOT EXISTS payout_requests (
+  id TEXT PRIMARY KEY,
+  captain_id TEXT NOT NULL,
+  amount NUMERIC NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'NGN',
+  bank_details JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL DEFAULT 'pending',
+  gateway_ref TEXT DEFAULT '',
+  wallet_tx_id TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_payout_requests_captain_id ON payout_requests (captain_id);
+CREATE INDEX IF NOT EXISTS idx_payout_requests_status ON payout_requests (status);
 
 CREATE TABLE IF NOT EXISTS blacklisted_tokens (
   id TEXT PRIMARY KEY,

@@ -23,8 +23,8 @@ const PAYMENT_OPTIONS = [
   },
   {
     id: "Card",
-    title: "Card",
-    description: "Pay with debit or credit card",
+    title: "Card / Pay Online",
+    description: "Pay securely in-app with Paystack (local & international cards)",
     icon: CreditCard,
   },
 ];

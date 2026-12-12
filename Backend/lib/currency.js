@@ -205,18 +205,73 @@ const RAW_COUNTRIES = [
 const CURRENCY_BY_COUNTRY = {};
 const CURRENCY_BY_CODE = {};
 
+let liveRatesPerUsd = { USD: 1 };
+let liveRatesMeta = {
+  source: "fallback-table",
+  isLive: false,
+  updatedAt: null,
+  providerUpdatedAt: null,
+};
+
 for (const [countryCode, countryName, code, symbol, multiplier, unitsPerUsd] of RAW_COUNTRIES) {
-  const entry = { countryCode, countryName, code, symbol, multiplier, unitsPerUsd };
+  const entry = {
+    countryCode,
+    countryName,
+    code,
+    symbol,
+    baseMultiplier: multiplier,
+    baseUnitsPerUsd: unitsPerUsd,
+    multiplier,
+    unitsPerUsd,
+  };
   CURRENCY_BY_COUNTRY[countryCode] = entry;
   if (!CURRENCY_BY_CODE[code]) {
     CURRENCY_BY_CODE[code] = entry;
   }
 }
 
+function setLiveUsdRates(ratesMap = {}, meta = {}) {
+  if (!ratesMap || typeof ratesMap !== "object") return;
+  const cleaned = { USD: 1 };
+  for (const [k, v] of Object.entries(ratesMap)) {
+    const num = Number(v);
+    if (k && Number.isFinite(num) && num > 0) {
+      cleaned[String(k).trim().toUpperCase()] = num;
+    }
+  }
+  liveRatesPerUsd = cleaned;
+  liveRatesMeta = {
+    source: meta.source || "open.er-api.com",
+    isLive: Boolean(meta.isLive ?? Object.keys(cleaned).length > 1),
+    updatedAt: meta.updatedAt || new Date().toISOString(),
+    providerUpdatedAt: meta.providerUpdatedAt || null,
+  };
+}
+
+function getLiveUnitsPerUsd(currencyCode) {
+  const code = String(currencyCode || "USD").trim().toUpperCase();
+  if (code === "USD") return 1.0;
+  const live = liveRatesPerUsd[code];
+  if (Number.isFinite(live) && live > 0) return live;
+  const fallback = CURRENCY_BY_CODE[code]?.baseUnitsPerUsd;
+  return Number.isFinite(fallback) && fallback > 0 ? fallback : 1.0;
+}
+
+function enrichEntryWithLiveRate(entry) {
+  const liveRate = getLiveUnitsPerUsd(entry.code);
+  // Keep existing local fare pricing multiplier unchanged; live rate is used for conversions, Paystack charges & USD revenue aggregation
+  return {
+    ...entry,
+    multiplier: Number(entry.baseMultiplier || 1) || 1,
+    unitsPerUsd: liveRate,
+    isLiveRate: liveRatesMeta.isLive,
+  };
+}
+
 function getCurrencyForCountry(countryCode) {
   const code = String(countryCode || "").trim().toUpperCase();
   if (CURRENCY_BY_COUNTRY[code]) {
-    return CURRENCY_BY_COUNTRY[code];
+    return enrichEntryWithLiveRate(CURRENCY_BY_COUNTRY[code]);
   }
   return {
     countryCode: code || "US",
@@ -225,24 +280,56 @@ function getCurrencyForCountry(countryCode) {
     symbol: "$",
     multiplier: 1.0,
     unitsPerUsd: 1.0,
+    isLiveRate: liveRatesMeta.isLive,
   };
 }
 
 function getCurrencyInfoByCode(currencyCode) {
   const code = String(currencyCode || "").trim().toUpperCase();
-  return CURRENCY_BY_CODE[code] || { code: code || "USD", symbol: "$", multiplier: 1.0, unitsPerUsd: 1.0 };
+  if (CURRENCY_BY_CODE[code]) {
+    return enrichEntryWithLiveRate(CURRENCY_BY_CODE[code]);
+  }
+  const liveRate = getLiveUnitsPerUsd(code);
+  return {
+    code: code || "USD",
+    symbol: "$",
+    multiplier: liveRate,
+    unitsPerUsd: liveRate,
+    isLiveRate: liveRatesMeta.isLive,
+  };
 }
 
 function toUsd(amount, currencyCode) {
-  const info = getCurrencyInfoByCode(currencyCode);
-  const rate = Number(info.unitsPerUsd || 1);
+  const rate = getLiveUnitsPerUsd(currencyCode);
   return Number(amount || 0) / (rate > 0 ? rate : 1);
+}
+
+function convertCurrency(amount, fromCurrencyCode, toCurrencyCode) {
+  const numericAmount = Number(amount || 0);
+  const from = String(fromCurrencyCode || "USD").trim().toUpperCase();
+  const to = String(toCurrencyCode || "USD").trim().toUpperCase();
+  if (!Number.isFinite(numericAmount)) return 0;
+  if (from === to) return numericAmount;
+  const usdValue = toUsd(numericAmount, from);
+  const targetRate = getLiveUnitsPerUsd(to);
+  return usdValue * targetRate;
+}
+
+function getLiveRatesMetadata() {
+  return {
+    ...liveRatesMeta,
+    rates: { ...liveRatesPerUsd },
+  };
 }
 
 module.exports = {
   RAW_COUNTRIES,
   CURRENCY_BY_COUNTRY,
+  setLiveUsdRates,
+  getLiveUnitsPerUsd,
+  getLiveRatesMetadata,
   getCurrencyForCountry,
   getCurrencyInfoByCode,
   toUsd,
+  convertCurrency,
 };

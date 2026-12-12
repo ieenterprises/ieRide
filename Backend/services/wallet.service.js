@@ -1,6 +1,8 @@
 const captainModel = require("../models/captain.model");
 const rideModel = require("../models/ride.model");
 const walletTransactionModel = require("../models/wallet-transaction.model");
+const payoutRequestModel = require("../models/payout-request.model");
+const { getLiveUnitsPerUsd } = require("../lib/currency");
 
 const COMMISSION_RATE = Number(process.env.PLATFORM_COMMISSION_RATE ?? 0.2);
 
@@ -47,11 +49,14 @@ function calculateFareBreakdown(fare, currencyCode = "NGN") {
   };
 }
 
-async function settleRideWallet({ ride, captain }) {
+async function settleRideWallet({ ride, captain, forceCashSettlement = false }) {
   if (!ride?._id || !captain?._id) return null;
 
+  // Reload latest ride record so verified online Paystack payments are always reflected
+  const freshRide = (await rideModel.findOne({ _id: ride._id })) || ride;
+
   // Idempotent guard: prevent duplicate ledger entries for the same ride
-  const existingForRide = await walletTransactionModel.find({ ride: ride._id });
+  const existingForRide = await walletTransactionModel.find({ ride: freshRide._id });
   const existingTx = (existingForRide || []).find(
     (tx) => tx.type === "commission_debit" || tx.type === "ride_payout"
   );
@@ -63,19 +68,36 @@ async function settleRideWallet({ ride, captain }) {
     };
   }
 
+  const paymentMethod = forceCashSettlement
+    ? "Cash"
+    : String(freshRide.paymentMethod || "Cash");
+  const isVerifiedOnlinePayment =
+    !forceCashSettlement &&
+    (freshRide.paymentStatus === "paid_online" || freshRide.paymentStatus === "paid") &&
+    Boolean(freshRide.paymentID);
+
+  if (!forceCashSettlement && paymentMethod.toLowerCase() === "card" && !isVerifiedOnlinePayment) {
+    const err = new Error(
+      "Rider has not completed the online Paystack card payment yet. Ask the rider to tap 'Pay Online Now', or choose 'Collected Cash Instead' if paid directly."
+    );
+    err.code = "ONLINE_PAYMENT_REQUIRED";
+    throw err;
+  }
+
   const currencyCode = String(
-    ride?.currency?.code || captain?.walletCurrency || "NGN"
+    freshRide?.currency?.code || captain?.walletCurrency || "NGN"
   ).toUpperCase();
-  const breakdown = calculateFareBreakdown(ride.fare, currencyCode);
+  const breakdown = calculateFareBreakdown(freshRide.fare, currencyCode);
   const captainDoc = await captainModel.findOne({ _id: captain._id });
   const currentBalance = Number(captainDoc?.walletBalance ?? 0);
-  const paymentMethod = String(ride.paymentMethod || "Cash");
-  const isCardPayment = paymentMethod.toLowerCase() === "card";
 
-  const delta = isCardPayment ? breakdown.driverNet : -breakdown.platformFee;
+  // Automatic 80%/20% split & debt-offsetting:
+  // - Verified online Paystack payment: company holds 100% of fare, keeps platformFee, and credits +driverNet to Driver Wallet (automatically offsetting any negative cash debt!)
+  // - Cash / Direct Transfer: driver collected 100% of fare directly, so platform deducts -platformFee from Driver Wallet
+  const delta = isVerifiedOnlinePayment ? breakdown.driverNet : -breakdown.platformFee;
   const nextBalance = Math.round((currentBalance + delta) * 100) / 100;
-  const txType = isCardPayment ? "ride_payout" : "commission_debit";
-  const paymentStatus = isCardPayment ? "paid" : "settled_cash";
+  const txType = isVerifiedOnlinePayment ? "ride_payout" : "commission_debit";
+  const paymentStatus = isVerifiedOnlinePayment ? "paid_online" : "settled_cash";
 
   await captainModel.findOneAndUpdate(
     { _id: captain._id },
@@ -86,8 +108,9 @@ async function settleRideWallet({ ride, captain }) {
   );
 
   await rideModel.findOneAndUpdate(
-    { _id: ride._id },
+    { _id: freshRide._id },
     {
+      ...(forceCashSettlement ? { paymentMethod: "Cash" } : {}),
       baseFare: breakdown.baseFare,
       bookingFee: breakdown.bookingFee,
       platformFee: breakdown.platformFee,
@@ -96,15 +119,19 @@ async function settleRideWallet({ ride, captain }) {
     }
   );
 
+  const hadNegativeDebt = currentBalance < 0 && isVerifiedOnlinePayment;
   const transaction = await walletTransactionModel.create({
     captain: captain._id,
-    ride: ride._id,
+    ride: freshRide._id,
     type: txType,
     amount: delta,
     currency: currencyCode,
     balanceAfter: nextBalance,
-    description: isCardPayment
-      ? `Card trip net payout (after ${Math.round(COMMISSION_RATE * 100)}% fee)`
+    gatewayRef: isVerifiedOnlinePayment ? freshRide.paymentID || "" : "",
+    description: isVerifiedOnlinePayment
+      ? hadNegativeDebt
+        ? `Paystack trip payout (+${breakdown.driverNet}, auto-offset prior debt)`
+        : `Paystack trip net payout (after ${Math.round(COMMISSION_RATE * 100)}% fee)`
       : `Platform fee & ${Math.round(COMMISSION_RATE * 100)}% commission (${paymentMethod} trip)`,
     status: "completed",
   });
@@ -121,10 +148,34 @@ async function settleRideWallet({ ride, captain }) {
   };
 }
 
-async function topUpCaptainWallet({ captainId, amount, note = "Wallet top-up (Phase 1)" }) {
+async function creditVerifiedTopUp({
+  captainId,
+  amount,
+  currencyCode,
+  gatewayRef,
+  note = "Paystack Wallet Top-Up",
+}) {
   const numericAmount = Math.round(Number(amount) * 100) / 100;
   if (!captainId || Number.isNaN(numericAmount) || numericAmount <= 0) {
     throw new Error("A positive top-up amount is required");
+  }
+
+  if (gatewayRef) {
+    const existingList = await walletTransactionModel.find({ captain: captainId });
+    const existing = (existingList || []).find(
+      (tx) => tx.type === "topup" && tx.gatewayRef && String(tx.gatewayRef) === String(gatewayRef)
+    );
+    if (existing) {
+      const captainDoc = await captainModel.findOne({ _id: captainId });
+      const currency = String(captainDoc?.walletCurrency || currencyCode || "NGN").toUpperCase();
+      return {
+        alreadyCredited: true,
+        walletBalance: Number(captainDoc?.walletBalance ?? existing.balanceAfter),
+        walletCurrency: currency,
+        transaction: existing,
+        debtStatus: getDebtStatus(captainDoc, currency),
+      };
+    }
   }
 
   const captainDoc = await captainModel.findOne({ _id: captainId });
@@ -132,7 +183,7 @@ async function topUpCaptainWallet({ captainId, amount, note = "Wallet top-up (Ph
     throw new Error("Driver not found");
   }
 
-  const currency = String(captainDoc.walletCurrency || "NGN").toUpperCase();
+  const currency = String(captainDoc.walletCurrency || currencyCode || "NGN").toUpperCase();
   const currentBalance = Number(captainDoc.walletBalance ?? 0);
   const nextBalance = Math.round((currentBalance + numericAmount) * 100) / 100;
 
@@ -150,11 +201,13 @@ async function topUpCaptainWallet({ captainId, amount, note = "Wallet top-up (Ph
     amount: numericAmount,
     currency,
     balanceAfter: nextBalance,
+    gatewayRef: gatewayRef || "",
     description: note,
     status: "completed",
   });
 
   return {
+    alreadyCredited: false,
     walletBalance: nextBalance,
     walletCurrency: currency,
     transaction,
@@ -165,6 +218,164 @@ async function topUpCaptainWallet({ captainId, amount, note = "Wallet top-up (Ph
   };
 }
 
+async function topUpCaptainWallet({ captainId, amount, gatewayRef = "", note = "Wallet top-up" }) {
+  return creditVerifiedTopUp({
+    captainId,
+    amount,
+    gatewayRef,
+    note,
+  });
+}
+
+async function saveCaptainBankDetails(captainId, bankDetails) {
+  if (!captainId) throw new Error("Driver ID is required");
+  const cleaned = {
+    bankName: String(bankDetails?.bankName || "").trim(),
+    bankCode: String(bankDetails?.bankCode || "").trim(),
+    accountNumber: String(bankDetails?.accountNumber || "").trim(),
+    accountName: String(bankDetails?.accountName || "").trim(),
+    swiftCode: String(bankDetails?.swiftCode || "").trim(),
+    country: String(bankDetails?.country || "").trim().toUpperCase(),
+  };
+  if (!cleaned.bankName || !cleaned.accountNumber || !cleaned.accountName) {
+    throw new Error("Bank name, account number, and account holder name are required");
+  }
+  await captainModel.findOneAndUpdate({ _id: captainId }, { bankDetails: cleaned });
+  return cleaned;
+}
+
+async function requestCaptainPayout({ captainId, amount, bankDetails, note = "" }) {
+  const numericAmount = Math.round(Number(amount) * 100) / 100;
+  if (!captainId || Number.isNaN(numericAmount) || numericAmount <= 0) {
+    throw new Error("Enter a valid positive withdrawal amount");
+  }
+
+  const captainDoc = await captainModel.findOne({ _id: captainId });
+  if (!captainDoc) {
+    throw new Error("Driver not found");
+  }
+
+  const currency = String(captainDoc.walletCurrency || captainDoc.currency || "NGN").toUpperCase();
+  const currentBalance = Number(captainDoc.walletBalance ?? 0);
+  if (currentBalance <= 0 || numericAmount > currentBalance) {
+    throw new Error(
+      `Insufficient available wallet balance (${currency} ${currentBalance.toLocaleString()})`
+    );
+  }
+
+  const resolvedBank = bankDetails?.accountNumber
+    ? await saveCaptainBankDetails(captainId, {
+        ...bankDetails,
+        country: bankDetails.country || captainDoc.country || "",
+      })
+    : captainDoc.bankDetails;
+
+  if (!resolvedBank?.bankName || !resolvedBank?.accountNumber || !resolvedBank?.accountName) {
+    throw new Error("Please enter your bank account details before requesting a payout");
+  }
+
+  const nextBalance = Math.round((currentBalance - numericAmount) * 100) / 100;
+  await captainModel.findOneAndUpdate(
+    { _id: captainId },
+    { walletBalance: nextBalance, walletCurrency: currency }
+  );
+
+  const tx = await walletTransactionModel.create({
+    captain: captainId,
+    type: "payout_request",
+    amount: -numericAmount,
+    currency,
+    balanceAfter: nextBalance,
+    description: `Bank payout request · ${resolvedBank.bankName} (${resolvedBank.accountNumber})`,
+    status: "pending",
+  });
+
+  const payout = await payoutRequestModel.create({
+    captain: captainId,
+    amount: numericAmount,
+    currency,
+    bankDetails: resolvedBank,
+    status: "pending",
+    walletTxId: String(tx._id),
+    note: String(note || "").trim(),
+  });
+
+  return {
+    payout,
+    transaction: tx,
+    walletBalance: nextBalance,
+  };
+}
+
+async function resolvePayoutRequest({ payoutId, action, gatewayRef = "", note = "" }) {
+  const payout = await payoutRequestModel.findOne({ _id: payoutId });
+  if (!payout) throw new Error("Payout request not found");
+  if (payout.status === "completed" || payout.status === "rejected") {
+    throw new Error(`Payout request is already ${payout.status}`);
+  }
+
+  if (action === "complete" || action === "approve") {
+    const updatedPayout = await payoutRequestModel.findOneAndUpdate(
+      { _id: payoutId },
+      {
+        status: "completed",
+        gatewayRef: gatewayRef || payout.gatewayRef || "",
+        note: note || payout.note || "Paid",
+      },
+      { new: true }
+    );
+    if (payout.walletTxId) {
+      await walletTransactionModel.findOneAndUpdate(
+        { _id: payout.walletTxId },
+        {
+          status: "completed",
+          gatewayRef: gatewayRef || payout.gatewayRef || "",
+          description: `Bank payout paid · ${payout.bankDetails?.bankName || "Bank"} (${
+            payout.bankDetails?.accountNumber || ""
+          })`,
+        }
+      );
+    }
+    return updatedPayout;
+  }
+
+  if (action === "reject") {
+    const captainDoc = await captainModel.findOne({ _id: payout.captain });
+    const refundAmount = Number(payout.amount || 0);
+    if (captainDoc && refundAmount > 0) {
+      const nextBalance =
+        Math.round((Number(captainDoc.walletBalance ?? 0) + refundAmount) * 100) / 100;
+      await captainModel.findOneAndUpdate(
+        { _id: captainDoc._id },
+        { walletBalance: nextBalance }
+      );
+      await walletTransactionModel.create({
+        captain: captainDoc._id,
+        type: "payout_refund",
+        amount: refundAmount,
+        currency: payout.currency || captainDoc.walletCurrency || "NGN",
+        balanceAfter: nextBalance,
+        description: `Payout refunded${note ? `: ${note}` : ""}`,
+        status: "completed",
+      });
+    }
+    if (payout.walletTxId) {
+      await walletTransactionModel.findOneAndUpdate(
+        { _id: payout.walletTxId },
+        { status: "failed" }
+      );
+    }
+    const updatedPayout = await payoutRequestModel.findOneAndUpdate(
+      { _id: payoutId },
+      { status: "rejected", note: note || "Rejected & refunded to wallet" },
+      { new: true }
+    );
+    return updatedPayout;
+  }
+
+  throw new Error("Unsupported payout action");
+}
+
 async function getCaptainWalletSummary(captainId) {
   const captainDoc = await captainModel.findOne({ _id: captainId });
   if (!captainDoc) {
@@ -172,8 +383,14 @@ async function getCaptainWalletSummary(captainId) {
   }
 
   const status = getDebtStatus(captainDoc);
-  const transactions = await walletTransactionModel.find({ captain: captainId });
-  const sorted = [...(transactions || [])].sort(
+  const [transactions, payouts] = await Promise.all([
+    walletTransactionModel.find({ captain: captainId }),
+    payoutRequestModel.find({ captain: captainId }),
+  ]);
+  const sortedTx = [...(transactions || [])].sort(
+    (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+  );
+  const sortedPayouts = [...(payouts || [])].sort(
     (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
   );
 
@@ -183,7 +400,12 @@ async function getCaptainWalletSummary(captainId) {
     debtLimit: status.debtLimit,
     isBlocked: status.blocked,
     commissionRate: COMMISSION_RATE,
-    transactions: sorted.slice(0, 30),
+    bankDetails: captainDoc.bankDetails || null,
+    country: captainDoc.country || "NG",
+    liveUnitsPerUsd: Number(getLiveUnitsPerUsd(status.currency).toFixed(4)),
+    ngnPerUsd: Number(getLiveUnitsPerUsd("NGN").toFixed(2)),
+    transactions: sortedTx.slice(0, 30),
+    payoutRequests: sortedPayouts.slice(0, 20),
   };
 }
 
@@ -193,6 +415,10 @@ module.exports = {
   getDebtStatus,
   calculateFareBreakdown,
   settleRideWallet,
+  creditVerifiedTopUp,
   topUpCaptainWallet,
+  saveCaptainBankDetails,
+  requestCaptainPayout,
+  resolvePayoutRequest,
   getCaptainWalletSummary,
 };

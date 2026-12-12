@@ -19,7 +19,7 @@ if (!isMongoMode()) {
       },
       type: {
         type: String,
-        enum: ["commission_debit", "ride_payout", "topup", "cashout"],
+        enum: ["commission_debit", "ride_payout", "topup", "cashout", "payout_request", "payout_refund"],
         required: true,
       },
       amount: { type: Number, required: true },

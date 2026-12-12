@@ -360,7 +360,19 @@ function NewRide({
                 <h1 className="text-lg font-semibold leading-6">
                   {currencySymbol} {rideData?.fare}
                 </h1>
-                <p className="text-xs text-gray-800 ">{rideData?.paymentMethod || "Cash"}</p>
+                <p className="text-xs text-gray-800 ">
+                  {rideData?.paymentMethod || "Cash"}
+                  {rideData?.paymentMethod === "Card" &&
+                    (rideData?.paymentStatus === "paid_online" ? (
+                      <span className="ml-1.5 inline-block bg-emerald-100 text-emerald-800 text-[10px] font-semibold px-1.5 py-0.5 rounded-full">
+                        Paid online ✓
+                      </span>
+                    ) : (
+                      <span className="ml-1.5 inline-block bg-amber-100 text-amber-800 text-[10px] font-semibold px-1.5 py-0.5 rounded-full">
+                        Awaiting online payment
+                      </span>
+                    ))}
+                </p>
               </div>
             </div>
           </div>

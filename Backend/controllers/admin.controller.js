@@ -128,6 +128,20 @@ async function getAdminOverview(req, res) {
     const totalTopUps = walletTx
       .filter((t) => t.type === "topup")
       .reduce((acc, t) => acc + Number(t.amount || 0), 0);
+    const onlinePaidRides = completedRides.filter((r) => r.paymentStatus === "paid_online").length;
+    let liveRates = null;
+    try {
+      const { getExchangeRatesSnapshot } = require("../services/exchangeRate.service");
+      const snap = await getExchangeRatesSnapshot();
+      liveRates = {
+        isLive: snap.isLive,
+        source: snap.source,
+        updatedAt: snap.updatedAt,
+        featuredRates: snap.featuredRates,
+      };
+    } catch {
+      liveRates = null;
+    }
 
     const totalWalletBalances = captains.reduce(
       (acc, c) => acc + Number(c.walletBalance || 0),
@@ -221,8 +235,10 @@ async function getAdminOverview(req, res) {
         totalDriverNetUsd: Number(totalDriverNetUsd.toFixed(2)),
         totalTopUps,
         totalWalletBalances,
+        onlinePaidRides,
         commissionRate: walletService.COMMISSION_RATE,
       },
+      liveRates,
       revenueByCountry,
       rideCounts: {
         total: rides.length,
@@ -334,10 +350,66 @@ async function deleteAccount(req, res) {
   }
 }
 
+async function listPayoutRequests(req, res) {
+  try {
+    const payoutRequestModel = require("../models/payout-request.model");
+    const [payouts, captains] = await Promise.all([
+      payoutRequestModel.find({}),
+      captainModel.find({}),
+    ]);
+    const captainById = new Map(captains.map((c) => [String(c._id), c]));
+    const enriched = (payouts || [])
+      .map((p) => {
+        const c = captainById.get(String(p.captain));
+        return {
+          ...(typeof p.toObject === "function" ? p.toObject() : p),
+          driverName: c ? `${c.fullname?.firstname || ""} ${c.fullname?.lastname || ""}`.trim() : "Deleted driver",
+          driverEmail: c?.email || "",
+          driverPhone: c?.phone || "",
+          driverCountry: c?.country || "",
+        };
+      })
+      .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    return res.status(200).json({ payouts: enriched });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+}
+
+async function resolvePayout(req, res) {
+  const { payoutId, action, gatewayRef, note } = req.body || {};
+  if (!payoutId || !["complete", "reject", "transfer"].includes(action)) {
+    return res.status(400).json({ message: "payoutId and a valid action (complete, reject, transfer) are required" });
+  }
+  try {
+    if (action === "transfer") {
+      const payoutRequestModel = require("../models/payout-request.model");
+      const paystackService = require("../services/paystack.service");
+      const payout = await payoutRequestModel.findOne({ _id: payoutId });
+      if (!payout) return res.status(404).json({ message: "Payout request not found" });
+      if (payout.status === "completed" || payout.status === "rejected") {
+        return res.status(400).json({ message: `Payout request is already ${payout.status}` });
+      }
+      const updated = await paystackService.initiatePaystackTransfer(payout);
+      return res.status(200).json({ message: "Paystack transfer initiated", payout: updated });
+    }
+    const updated = await walletService.resolvePayoutRequest({ payoutId, action, gatewayRef, note });
+    return res.status(200).json({
+      message: action === "complete" ? "Payout marked as paid" : "Payout rejected and refunded",
+      payout: updated,
+    });
+  } catch (err) {
+    const msg = err.response?.data?.message || err.message;
+    return res.status(400).json({ message: msg });
+  }
+}
+
 module.exports = {
   authAdmin,
   getAdminOverview,
   verifyKyc,
   suspendAccount,
   deleteAccount,
+  listPayoutRequests,
+  resolvePayout,
 };
