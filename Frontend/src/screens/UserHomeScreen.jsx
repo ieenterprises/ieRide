@@ -19,7 +19,12 @@ import axios from "axios";
 import debounce from "lodash.debounce";
 import { SocketDataContext } from "../contexts/SocketContext";
 import Console from "../utils/console";
-import { getEtaInfo } from "../utils/geo";
+import {
+  getEtaInfo,
+  getLastAccurateGps,
+  isCoarseIpFix,
+  saveAccurateGps,
+} from "../utils/geo";
 
 function UserHomeScreen() {
   const token = localStorage.getItem("token"); // this token is in use
@@ -32,10 +37,13 @@ function UserHomeScreen() {
   const [locatingPickup, setLocatingPickup] = useState(false);
   const [selectedInput, setSelectedInput] = useState("pickup");
   const [locationSuggestion, setLocationSuggestion] = useState([]);
-  const [mapCenter, setMapCenter] = useState(null);
+  const cachedInitialGps = getLastAccurateGps();
+  const [mapCenter, setMapCenter] = useState(() =>
+    cachedInitialGps ? [cachedInitialGps.lat, cachedInitialGps.lng] : null
+  );
   const [geoContext, setGeoContext] = useState({
-    lat: null,
-    lng: null,
+    lat: cachedInitialGps?.lat ?? null,
+    lng: cachedInitialGps?.lng ?? null,
     countryCode: "",
     state: "",
     city: "",
@@ -50,8 +58,10 @@ function UserHomeScreen() {
   const [rideCreated, setRideCreated] = useState(false);
 
   // Ride details
-  const [pickupLocation, setPickupLocation] = useState("");
-  const [pickupCoords, setPickupCoords] = useState(null);
+  const [pickupLocation, setPickupLocation] = useState(() => cachedInitialGps?.address || "");
+  const [pickupCoords, setPickupCoords] = useState(() =>
+    cachedInitialGps ? [cachedInitialGps.lat, cachedInitialGps.lng] : null
+  );
   const [manualPickupPin, setManualPickupPin] = useState(false);
   const manualPickupPinRef = useRef(false);
   const bestAccuracyRef = useRef(Infinity);
@@ -369,7 +379,7 @@ function UserHomeScreen() {
     }
   };
 
-  // Pinpoint Rider GPS on sign-in/load/refresh & GPS snap: rejects coarse IP centroids while waiting for real GPS/Wi-Fi, locks onto sharpest fix, and auto-fills pickup
+  // Pinpoint Rider GPS on sign-in/load/refresh & GPS snap: discards coarse IP centroids (e.g. 4.7731, 7.0085) so the pin NEVER visits a wrong location first
   const acquireExactGpsLocation = ({ showErrors = false } = {}) => {
     if (!navigator.geolocation) {
       if (showErrors) {
@@ -384,10 +394,11 @@ function UserHomeScreen() {
     setManualPickupPin(false);
     if (showErrors) setLocatingPickup(true);
 
-    let appliedAny = false;
+    const hasExistingAccuratePin = Boolean(getLastAccurateGps() || (Array.isArray(mapCenter) && !isCoarseIpFix(mapCenter[0], mapCenter[1], 25)));
+    let appliedAccurateInRun = false;
     let coarseCandidate = null;
 
-    const commitPosition = async (position) => {
+    const commitPosition = async (position, isVerifiedAccurate = true) => {
       if (manualPickupPinRef.current) {
         clearInitialGpsWatch();
         setLocatingPickup(false);
@@ -396,12 +407,15 @@ function UserHomeScreen() {
       const { latitude, longitude, accuracy } = position.coords;
       const acc = Number.isFinite(accuracy) && accuracy > 0 ? accuracy : 9999;
 
-      // Never jump backwards to a worse-accuracy fix once a position is applied
-      if (appliedAny && acc >= bestAccuracyRef.current * 0.9 && acc > 30) {
+      if (appliedAccurateInRun && acc >= bestAccuracyRef.current * 0.9 && acc > 30) {
+        setLocatingPickup(false);
         return;
       }
-      bestAccuracyRef.current = Math.min(bestAccuracyRef.current, acc);
-      appliedAny = true;
+      if (isVerifiedAccurate) {
+        bestAccuracyRef.current = Math.min(bestAccuracyRef.current, acc);
+        appliedAccurateInRun = true;
+        saveAccurateGps(latitude, longitude, acc);
+      }
 
       setMapCenter([latitude, longitude]);
       setPickupCoords([latitude, longitude]);
@@ -411,10 +425,11 @@ function UserHomeScreen() {
           `${import.meta.env.VITE_SERVER_URL}/map/reverse-geocode?lat=${latitude}&lng=${longitude}`
         );
         if (!manualPickupPinRef.current) {
-          if (res.data?.address) {
-            setPickupLocation(res.data.address);
-          } else {
-            setPickupLocation(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+          const resolvedAddr =
+            res.data?.address || `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+          setPickupLocation(resolvedAddr);
+          if (isVerifiedAccurate) {
+            saveAccurateGps(latitude, longitude, acc, resolvedAddr);
           }
           if (res.data?.currency) {
             setCurrency(res.data.currency);
@@ -437,8 +452,7 @@ function UserHomeScreen() {
         setLocatingPickup(false);
       }
 
-      // Stop watching once we lock onto a true street-level GPS pinpoint
-      if (acc <= 25) {
+      if (isVerifiedAccurate && acc <= 35) {
         clearInitialGpsWatch();
       }
     };
@@ -448,23 +462,25 @@ function UserHomeScreen() {
         clearInitialGpsWatch();
         return;
       }
-      const acc =
-        Number.isFinite(position.coords.accuracy) && position.coords.accuracy > 0
-          ? position.coords.accuracy
-          : 9999;
+      const { latitude, longitude, accuracy } = position.coords;
+      const coarse = isCoarseIpFix(latitude, longitude, accuracy);
 
-      // Hold off coarse city-centroid IP guesses (>1500m, e.g. ISP hub) for 4s so real Wi-Fi/GPS pinpoint arrives first
-      if (!appliedAny && acc > 1500) {
-        if (!coarseCandidate || acc < (coarseCandidate.coords.accuracy || 99999)) {
+      if (coarse) {
+        // Never move an already-accurate pin to a coarse GeoIP centroid!
+        if (appliedAccurateInRun || hasExistingAccuratePin) {
+          return;
+        }
+        // First-ever visit with no cached GPS: hold off coarse IP centroid for 20s while cold Wi-Fi/GPS scan (~13-15s on Windows) finishes
+        if (!coarseCandidate || (accuracy || 99999) < (coarseCandidate.coords.accuracy || 99999)) {
           coarseCandidate = position;
         }
         if (coarseTimerRef.current == null) {
           coarseTimerRef.current = setTimeout(() => {
             coarseTimerRef.current = null;
-            if (!appliedAny && coarseCandidate && !manualPickupPinRef.current) {
-              commitPosition(coarseCandidate);
+            if (!appliedAccurateInRun && coarseCandidate && !manualPickupPinRef.current) {
+              commitPosition(coarseCandidate, false);
             }
-          }, 4000);
+          }, 20000);
         }
         return;
       }
@@ -473,7 +489,7 @@ function UserHomeScreen() {
         clearTimeout(coarseTimerRef.current);
         coarseTimerRef.current = null;
       }
-      commitPosition(position);
+      commitPosition(position, true);
     };
 
     const handleFinalError = (err) => {
@@ -490,6 +506,34 @@ function UserHomeScreen() {
       }
     };
 
+    // Parallel Query 1: Network/Wi-Fi BSSID positioning (resolves in <1s on laptops/desktops to exact street Wi-Fi APs)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        if (!isCoarseIpFix(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy)) {
+          handleIncomingFix(pos);
+        }
+      },
+      () => {},
+      { enableHighAccuracy: false, maximumAge: 15000, timeout: 6000 }
+    );
+
+    // Parallel Query 2: Hardware GPS / high-accuracy positioning (resolves to <25m on phones or upgrades Wi-Fi fix)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        if (!isCoarseIpFix(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy)) {
+          handleIncomingFix(pos);
+        }
+      },
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 15000, timeout: 10000 }
+    );
+
+    if (showErrors && hasExistingAccuratePin) {
+      setTimeout(() => {
+        setLocatingPickup(false);
+      }, 6000);
+    }
+
     initialWatchRef.current = navigator.geolocation.watchPosition(
       handleIncomingFix,
       (err) => {
@@ -498,15 +542,21 @@ function UserHomeScreen() {
           handleFinalError(err);
           return;
         }
-        if (!appliedAny) {
+        if (!appliedAccurateInRun && !hasExistingAccuratePin) {
           navigator.geolocation.getCurrentPosition(
-            (pos) => commitPosition(pos),
+            (pos) =>
+              commitPosition(
+                pos,
+                !isCoarseIpFix(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy)
+              ),
             handleFinalError,
-            { enableHighAccuracy: false, maximumAge: 0, timeout: 10000 }
+            { enableHighAccuracy: false, maximumAge: 0, timeout: 8000 }
           );
+        } else {
+          setLocatingPickup(false);
         }
       },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
     );
   };
 
@@ -840,7 +890,8 @@ function UserHomeScreen() {
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
         const { latitude, longitude, accuracy } = position.coords;
-        if (accuracy && accuracy > 500) return;
+        if (isCoarseIpFix(latitude, longitude, accuracy)) return;
+        saveAccurateGps(latitude, longitude, accuracy);
         if (!manualPickupPin) {
           setMapCenter([latitude, longitude]);
         }

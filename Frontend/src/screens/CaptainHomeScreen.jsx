@@ -9,7 +9,12 @@ import DriverWalletModal from "../components/DriverWalletModal";
 import Console from "../utils/console";
 import { useAlert } from "../hooks/useAlert";
 import { Alert } from "../components";
-import { getEtaInfo } from "../utils/geo";
+import {
+  getEtaInfo,
+  getLastAccurateGps,
+  isCoarseIpFix,
+  saveAccurateGps,
+} from "../utils/geo";
 
 const defaultRideData = {
   user: {
@@ -39,9 +44,10 @@ function CaptainHomeScreen() {
   const [loading, setLoading] = useState(false);
   const { alert, showAlert, hideAlert } = useAlert();
 
+  const cachedDriverGps = getLastAccurateGps();
   const [riderLocation, setRiderLocation] = useState({
-    ltd: null,
-    lng: null,
+    ltd: cachedDriverGps?.lat ?? null,
+    lng: cachedDriverGps?.lng ?? null,
   });
   const [manualDriverLocation, setManualDriverLocation] = useState(null);
   const manualDriverLocationRef = useRef(null);
@@ -260,11 +266,17 @@ function CaptainHomeScreen() {
     manualDriverLocationRef.current = null;
     setManualDriverLocation(null);
 
-    let appliedAny = false;
+    const hasExistingAccuratePin = Boolean(
+      getLastAccurateGps() ||
+        (riderLocation.ltd != null &&
+          riderLocation.lng != null &&
+          !isCoarseIpFix(riderLocation.ltd, riderLocation.lng, 25))
+    );
+    let appliedAccurateInRun = false;
     let notified = false;
     let coarseCandidate = null;
 
-    const commitFix = async (position) => {
+    const commitFix = async (position, isVerifiedAccurate = true) => {
       if (manualDriverLocationRef.current) {
         clearDriverInitialGpsWatch();
         return;
@@ -272,11 +284,14 @@ function CaptainHomeScreen() {
       const { latitude, longitude, accuracy } = position.coords;
       const acc = Number.isFinite(accuracy) && accuracy > 0 ? accuracy : 9999;
 
-      if (appliedAny && acc >= driverBestAccRef.current * 0.9 && acc > 30) {
+      if (appliedAccurateInRun && acc >= driverBestAccRef.current * 0.9 && acc > 30) {
         return;
       }
-      driverBestAccRef.current = Math.min(driverBestAccRef.current, acc);
-      appliedAny = true;
+      if (isVerifiedAccurate) {
+        driverBestAccRef.current = Math.min(driverBestAccRef.current, acc);
+        appliedAccurateInRun = true;
+        saveAccurateGps(latitude, longitude, acc);
+      }
 
       setRiderLocation({ ltd: latitude, lng: longitude });
       if (captain?._id) {
@@ -299,7 +314,7 @@ function CaptainHomeScreen() {
       } catch {
         // Keep default currency
       }
-      if (acc <= 25) {
+      if (isVerifiedAccurate && acc <= 35) {
         clearDriverInitialGpsWatch();
       }
     };
@@ -309,21 +324,23 @@ function CaptainHomeScreen() {
         clearDriverInitialGpsWatch();
         return;
       }
-      const acc =
-        Number.isFinite(position.coords.accuracy) && position.coords.accuracy > 0
-          ? position.coords.accuracy
-          : 9999;
-      if (!appliedAny && acc > 1500) {
-        if (!coarseCandidate || acc < (coarseCandidate.coords.accuracy || 99999)) {
+      const { latitude, longitude, accuracy } = position.coords;
+      const coarse = isCoarseIpFix(latitude, longitude, accuracy);
+
+      if (coarse) {
+        if (appliedAccurateInRun || hasExistingAccuratePin) {
+          return;
+        }
+        if (!coarseCandidate || (accuracy || 99999) < (coarseCandidate.coords.accuracy || 99999)) {
           coarseCandidate = position;
         }
         if (driverCoarseTimerRef.current == null) {
           driverCoarseTimerRef.current = setTimeout(() => {
             driverCoarseTimerRef.current = null;
-            if (!appliedAny && coarseCandidate && !manualDriverLocationRef.current) {
-              commitFix(coarseCandidate);
+            if (!appliedAccurateInRun && coarseCandidate && !manualDriverLocationRef.current) {
+              commitFix(coarseCandidate, false);
             }
-          }, 4000);
+          }, 20000);
         }
         return;
       }
@@ -331,7 +348,7 @@ function CaptainHomeScreen() {
         clearTimeout(driverCoarseTimerRef.current);
         driverCoarseTimerRef.current = null;
       }
-      commitFix(position);
+      commitFix(position, true);
     };
 
     const handleError = (err) => {
@@ -347,6 +364,26 @@ function CaptainHomeScreen() {
       }
     };
 
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        if (!isCoarseIpFix(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy)) {
+          handleFix(pos);
+        }
+      },
+      () => {},
+      { enableHighAccuracy: false, maximumAge: 15000, timeout: 6000 }
+    );
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        if (!isCoarseIpFix(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy)) {
+          handleFix(pos);
+        }
+      },
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 15000, timeout: 10000 }
+    );
+
     driverWatchRef.current = navigator.geolocation.watchPosition(
       handleFix,
       (err) => {
@@ -355,15 +392,19 @@ function CaptainHomeScreen() {
           handleError(err);
           return;
         }
-        if (!appliedAny) {
+        if (!appliedAccurateInRun && !hasExistingAccuratePin) {
           navigator.geolocation.getCurrentPosition(
-            (pos) => commitFix(pos),
+            (pos) =>
+              commitFix(
+                pos,
+                !isCoarseIpFix(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy)
+              ),
             handleError,
-            { enableHighAccuracy: false, maximumAge: 0, timeout: 10000 }
+            { enableHighAccuracy: false, maximumAge: 0, timeout: 8000 }
           );
         }
       },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
     );
   };
 

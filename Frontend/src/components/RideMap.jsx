@@ -585,6 +585,25 @@ function RideMap(props) {
       </div>
     );
   }
+
+  const hasValidCenter =
+    Array.isArray(props.center) && props.center[0] != null && props.center[1] != null;
+  const hasRoute = Array.isArray(props.routeCoords) && props.routeCoords.length > 0;
+  const hasDriver =
+    Array.isArray(props.driverLocation) &&
+    props.driverLocation[0] != null &&
+    props.driverLocation[1] != null;
+
+  if (!hasValidCenter && !hasRoute && !hasDriver) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center bg-zinc-50 text-zinc-700 p-6 text-center">
+        <div className="w-8 h-8 rounded-full border-3 border-zinc-300 border-t-blue-600 animate-spin mb-3" />
+        <p className="text-sm font-semibold text-zinc-800">Pinpointing your GPS location...</p>
+        <p className="text-xs text-zinc-500 mt-1">Locking onto your exact position</p>
+      </div>
+    );
+  }
+
   return <GoogleRideMap {...props} onFallback={() => setMapError(true)} />;
 }
 
