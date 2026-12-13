@@ -93,7 +93,7 @@ function initializeSocket(server) {
     });
 
     socket.on("update-location-captain", async (data) => {
-      const { userId, location, rideId } = data || {};
+      const { userId, location, rideId, accuracy } = data || {};
 
       if (!userId || !location || location.ltd == null || location.lng == null) {
         return socket.emit("error", { message: "Invalid location data" });
@@ -126,6 +126,7 @@ function initializeSocket(server) {
                 rideId: ride._id,
                 ltd: location.ltd,
                 lng: location.lng,
+                ...(accuracy != null ? { accuracy: Number(accuracy) } : {}),
               },
             });
           }
@@ -136,7 +137,7 @@ function initializeSocket(server) {
     });
 
     socket.on("update-location-user", async (data) => {
-      const { location, rideId } = data || {};
+      const { location, rideId, accuracy } = data || {};
       if (!rideId || !location || location.ltd == null || location.lng == null) return;
       try {
         const ride = await rideModel.findOne({ _id: rideId }).populate("captain");
@@ -148,6 +149,7 @@ function initializeSocket(server) {
               rideId: ride._id,
               ltd: location.ltd,
               lng: location.lng,
+              ...(accuracy != null ? { accuracy: Number(accuracy) } : {}),
             },
           });
         }

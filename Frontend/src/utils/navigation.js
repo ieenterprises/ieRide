@@ -250,3 +250,47 @@ export function computeLiveNavigationState({
     speechText,
   };
 }
+
+/**
+ * Resolves concurrent co-primary GPS fixes (Driver + Rider inside the same vehicle)
+ * with 0s delay when one drops, while preventing backward jitter when both report together.
+ */
+export function shouldAcceptCoPrimaryFix({
+  currentPos,
+  incomingPos,
+  lastUpdateTs = 0,
+  lastAccuracy = Infinity,
+  incomingAccuracy = 9999,
+  routeCoords = [],
+}) {
+  if (!Array.isArray(incomingPos) || incomingPos[0] == null || incomingPos[1] == null) {
+    return false;
+  }
+  if (!Array.isArray(currentPos) || currentPos[0] == null || currentPos[1] == null) {
+    return true;
+  }
+
+  const now = Date.now();
+  const elapsed = now - (lastUpdateTs || 0);
+  if (elapsed >= 2500) {
+    return true;
+  }
+
+  if (Array.isArray(routeCoords) && routeCoords.length >= 2) {
+    const currProj = projectOntoRoute(currentPos, routeCoords);
+    const nextProj = projectOntoRoute(incomingPos, routeCoords);
+    if (currProj && nextProj) {
+      const backwardMeters = nextProj.remainingMeters - currProj.remainingMeters;
+      if (backwardMeters > 5 && backwardMeters <= 40 && incomingAccuracy > lastAccuracy * 0.65) {
+        return false;
+      }
+      return true;
+    }
+  }
+
+  const movedMeters = distanceMeters(currentPos, incomingPos);
+  if (movedMeters < 3 && incomingAccuracy >= lastAccuracy) {
+    return false;
+  }
+  return incomingAccuracy <= lastAccuracy * 1.35 || elapsed >= 1200;
+}

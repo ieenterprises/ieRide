@@ -26,7 +26,7 @@ import {
   saveAccurateGps,
 } from "../utils/geo";
 import NavigationHud from "../components/NavigationHud";
-import { computeLiveNavigationState } from "../utils/navigation";
+import { computeLiveNavigationState, shouldAcceptCoPrimaryFix } from "../utils/navigation";
 import {
   buildPaystackCallbackUrl,
   consumePaystackRedirectReference,
@@ -57,6 +57,8 @@ function UserHomeScreen() {
     city: "",
   });
   const [routeCoords, setRouteCoords] = useState([]);
+  const routeCoordsRef = useRef([]);
+  routeCoordsRef.current = routeCoords;
   const [routeMeta, setRouteMeta] = useState({
     steps: [],
     distanceMeters: 0,
@@ -65,10 +67,13 @@ function UserHomeScreen() {
   const [driverLocation, setDriverLocation] = useState(null);
   const driverLocationRef = useRef(null);
   driverLocationRef.current = driverLocation;
+  const vehicleFixMetaRef = useRef({ ts: 0, accuracy: Infinity });
   const confirmedRideRef = useRef(null);
   const pickupCoordsRef = useRef(null);
   const [nearbyDrivers, setNearbyDrivers] = useState([]);
   const [rideStarted, setRideStarted] = useState(false);
+  const rideStartedRef = useRef(false);
+  rideStartedRef.current = rideStarted;
   const [currency, setCurrency] = useState({ code: "NGN", symbol: "₦" });
   const [ratingModal, setRatingModal] = useState({ open: false, rideId: null, captainName: "" });
   const [ratingLoading, setRatingLoading] = useState(false);
@@ -90,6 +95,8 @@ function UserHomeScreen() {
   const [destinationLocation, setDestinationLocation] = useState("");
   const [selectedVehicle, setSelectedVehicle] = useState("car");
   const [bookingFor, setBookingFor] = useState("self");
+  const bookingForRef = useRef("self");
+  bookingForRef.current = bookingFor;
   const [passengerName, setPassengerName] = useState("");
   const [passengerPhone, setPassengerPhone] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("Cash");
@@ -740,9 +747,31 @@ function UserHomeScreen() {
       }
     });
 
-    socket.on("captain-location-updated", ({ ltd, lng }) => {
+    const applyCoPrimaryVehicleFix = (pos, accuracy = 9999) => {
+      const isCoPrimary =
+        rideStartedRef.current &&
+        confirmedRideRef.current?.bookingFor !== "other" &&
+        bookingForRef.current !== "other";
+
+      if (isCoPrimary) {
+        const ok = shouldAcceptCoPrimaryFix({
+          currentPos: driverLocationRef.current,
+          incomingPos: pos,
+          lastUpdateTs: vehicleFixMetaRef.current.ts,
+          lastAccuracy: vehicleFixMetaRef.current.accuracy,
+          incomingAccuracy: accuracy,
+          routeCoords: routeCoordsRef.current,
+        });
+        if (!ok) return;
+      }
+
+      vehicleFixMetaRef.current = { ts: Date.now(), accuracy };
+      setDriverLocation(pos);
+    };
+
+    socket.on("captain-location-updated", ({ ltd, lng, accuracy }) => {
       if (ltd != null && lng != null) {
-        setDriverLocation([Number(ltd), Number(lng)]);
+        applyCoPrimaryVehicleFix([Number(ltd), Number(lng)], Number(accuracy || 25));
       }
     });
 
@@ -1038,7 +1067,7 @@ function UserHomeScreen() {
     };
   }, [confirmedRideData]);
 
-  // Stream live Rider GPS only while a ride is active (when riding for self) so the idle pin never jumps
+  // Stream live Rider GPS while a ride is active (when riding for self); in ongoing self rides, co-primary with Driver GPS (0s delay)
   useEffect(() => {
     if (!navigator.geolocation) return;
     if (
@@ -1049,24 +1078,72 @@ function UserHomeScreen() {
       return;
     }
 
-    const watchId = navigator.geolocation.watchPosition(
-      (position) => {
-        const { latitude, longitude, accuracy } = position.coords;
-        if (isCoarseIpFix(latitude, longitude, accuracy)) return;
-        saveAccurateGps(latitude, longitude, accuracy);
-        if (!manualPickupPin) {
-          setMapCenter([latitude, longitude]);
-        }
-        setPickupCoords([latitude, longitude]);
-        socket.emit("update-location-user", {
-          rideId: confirmedRideData._id,
-          location: { ltd: latitude, lng: longitude },
+    let lastRiderFixTs = 0;
+
+    const applyRiderFix = (position) => {
+      const { latitude, longitude, accuracy } = position.coords;
+      if (isCoarseIpFix(latitude, longitude, accuracy)) return;
+      lastRiderFixTs = Date.now();
+      saveAccurateGps(latitude, longitude, accuracy);
+      if (!manualPickupPin) {
+        setMapCenter([latitude, longitude]);
+      }
+      setPickupCoords([latitude, longitude]);
+
+      // When the ride has started (self), Rider & Driver are in the same vehicle so Rider GPS is co-primary with Driver GPS
+      if (rideStartedRef.current) {
+        const incoming = [latitude, longitude];
+        const ok = shouldAcceptCoPrimaryFix({
+          currentPos: driverLocationRef.current,
+          incomingPos: incoming,
+          lastUpdateTs: vehicleFixMetaRef.current.ts,
+          lastAccuracy: vehicleFixMetaRef.current.accuracy,
+          incomingAccuracy: accuracy,
+          routeCoords: routeCoordsRef.current,
         });
-      },
-      () => {},
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+        if (ok) {
+          vehicleFixMetaRef.current = { ts: Date.now(), accuracy };
+          setDriverLocation(incoming);
+        }
+      }
+
+      socket.emit("update-location-user", {
+        rideId: confirmedRideData._id,
+        location: { ltd: latitude, lng: longitude },
+        accuracy,
+      });
+    };
+
+    const requestNetworkFallback = () => {
+      navigator.geolocation.getCurrentPosition(applyRiderFix, () => {}, {
+        enableHighAccuracy: false,
+        maximumAge: 5000,
+        timeout: 10000,
+      });
+    };
+
+    navigator.geolocation.getCurrentPosition(applyRiderFix, requestNetworkFallback, {
+      enableHighAccuracy: true,
+      maximumAge: 2000,
+      timeout: 12000,
+    });
+
+    const watchId = navigator.geolocation.watchPosition(
+      applyRiderFix,
+      () => requestNetworkFallback(),
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 }
     );
-    return () => navigator.geolocation.clearWatch(watchId);
+
+    const pollTimer = setInterval(() => {
+      if (Date.now() - lastRiderFixTs >= 4000) {
+        requestNetworkFallback();
+      }
+    }, 4000);
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+      clearInterval(pollTimer);
+    };
   }, [confirmedRideData?._id, confirmedRideData?.bookingFor, bookingFor, manualPickupPin]);
 
   const applyPinToPickup = async (coords) => {

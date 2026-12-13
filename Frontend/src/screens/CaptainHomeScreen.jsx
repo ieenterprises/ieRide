@@ -17,7 +17,7 @@ import {
   saveAccurateGps,
 } from "../utils/geo";
 import NavigationHud from "../components/NavigationHud";
-import { computeLiveNavigationState } from "../utils/navigation";
+import { computeLiveNavigationState, shouldAcceptCoPrimaryFix } from "../utils/navigation";
 import {
   buildPaystackCallbackUrl,
   consumePaystackRedirectReference,
@@ -63,9 +63,15 @@ function CaptainHomeScreen() {
   const driverWatchRef = useRef(null);
   const driverCoarseTimerRef = useRef(null);
   const driverBestAccRef = useRef(Infinity);
+  const vehicleFixMetaRef = useRef({ ts: 0, accuracy: Infinity });
+  const routeCoordsRef = useRef([]);
+  const riderLocationRef = useRef(null);
+  const showBtnRef = useRef("accept");
+  const newRideRef = useRef(null);
   const [pendingSaveLocation, setPendingSaveLocation] = useState(null);
   const [userLiveLocation, setUserLiveLocation] = useState(null);
   const [routeCoords, setRouteCoords] = useState([]);
+  routeCoordsRef.current = routeCoords;
   const [routeMeta, setRouteMeta] = useState({
     steps: [],
     distanceMeters: 0,
@@ -86,6 +92,11 @@ function CaptainHomeScreen() {
   const [newRide, setNewRide] = useState(
     JSON.parse(localStorage.getItem("captain_rideDetails")) || defaultRideData
   );
+  newRideRef.current = newRide;
+  riderLocationRef.current =
+    riderLocation.ltd != null && riderLocation.lng != null
+      ? [riderLocation.ltd, riderLocation.lng]
+      : null;
   const [pendingRides, setPendingRides] = useState([]);
 
   const [otp, setOtp] = useState("");
@@ -174,6 +185,7 @@ function CaptainHomeScreen() {
   const initialShowBtn = JSON.parse(localStorage.getItem("captain_showBtn")) || "accept";
   const hasActiveTripOnLoad = initialShowBtn === "otp" || initialShowBtn === "end-ride";
   const [showBtn, setShowBtn] = useState(initialShowBtn);
+  showBtnRef.current = showBtn;
   const [showCaptainDetailsPanel, setShowCaptainDetailsPanel] = useState(!hasActiveTripOnLoad);
   const [showNewRidePanel, setShowNewRidePanel] = useState(hasActiveTripOnLoad);
 
@@ -667,9 +679,27 @@ function CaptainHomeScreen() {
       showAlert("Offer Accepted!", "Enter the rider's OTP to start the ride.", "success");
     };
 
-    const onUserLocationUpdated = ({ ltd, lng }) => {
-      if (ltd != null && lng != null) {
-        setUserLiveLocation([ltd, lng]);
+    const onUserLocationUpdated = ({ ltd, lng, accuracy }) => {
+      if (ltd == null || lng == null) return;
+      const incoming = [Number(ltd), Number(lng)];
+      setUserLiveLocation(incoming);
+
+      // In ongoing "self" rides, Driver & Rider are in the same vehicle so Rider GPS is co-primary (0s delay)
+      if (showBtnRef.current === "end-ride" && newRideRef.current?.bookingFor !== "other") {
+        const ok = shouldAcceptCoPrimaryFix({
+          currentPos: riderLocationRef.current,
+          incomingPos: incoming,
+          lastUpdateTs: vehicleFixMetaRef.current.ts,
+          lastAccuracy: vehicleFixMetaRef.current.accuracy,
+          incomingAccuracy: Number(accuracy || 25),
+          routeCoords: routeCoordsRef.current,
+        });
+        if (ok) {
+          vehicleFixMetaRef.current = { ts: Date.now(), accuracy: Number(accuracy || 25) };
+          setManualDriverLocation(null);
+          manualDriverLocationRef.current = null;
+          setRiderLocation({ ltd: incoming[0], lng: incoming[1] });
+        }
       }
     };
 
@@ -828,7 +858,20 @@ function CaptainHomeScreen() {
     const applyActiveFix = (position) => {
       const { latitude, longitude, accuracy } = position.coords;
       if (isCoarseIpFix(latitude, longitude, accuracy)) return;
+      const incoming = [latitude, longitude];
+      if (showBtnRef.current === "end-ride" && newRideRef.current?.bookingFor !== "other") {
+        const ok = shouldAcceptCoPrimaryFix({
+          currentPos: riderLocationRef.current,
+          incomingPos: incoming,
+          lastUpdateTs: vehicleFixMetaRef.current.ts,
+          lastAccuracy: vehicleFixMetaRef.current.accuracy,
+          incomingAccuracy: accuracy,
+          routeCoords: routeCoordsRef.current,
+        });
+        if (!ok) return;
+      }
       lastFixTs = Date.now();
+      vehicleFixMetaRef.current = { ts: lastFixTs, accuracy };
       saveAccurateGps(latitude, longitude, accuracy);
       setManualDriverLocation(null);
       manualDriverLocationRef.current = null;
@@ -837,6 +880,7 @@ function CaptainHomeScreen() {
         userId: captain._id,
         rideId: newRide?._id,
         location: { ltd: latitude, lng: longitude },
+        accuracy,
       });
     };
 
