@@ -27,6 +27,7 @@ const mailRoutes = require("./routes/mail.routes");
 const adminRoutes = require("./routes/admin.routes");
 const paymentRoutes = require("./routes/payment.routes");
 const { startExchangeRateAutoRefresh } = require("./services/exchangeRate.service");
+const { loadSettingsFromDb } = require("./services/settings.service");
 const keepServerRunning = require("./services/active.service");
 const dbStream = require("./services/logging.service");
 const { getBackendMode, getUploadDir } = require("./lib/backend-config");
@@ -148,6 +149,7 @@ app.use((err, req, res, _next) => {
 
 server.listen(PORT, () => {
   console.log(`ieRide server listening on port ${PORT} (backend: ${getBackendMode()})`);
+  loadSettingsFromDb();
   ensureAdminAccount();
   startExchangeRateAutoRefresh();
 });

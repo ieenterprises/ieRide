@@ -554,6 +554,14 @@ async function pgUpdateById(collection, id, updated) {
         now,
       ]
     );
+  } else {
+    const payload = { ...updated };
+    delete payload._id;
+    delete payload.createdAt;
+    await pool.query(`UPDATE ${pgTableName(collection)} SET payload=$2 WHERE id=$1`, [
+      id,
+      JSON.stringify(payload),
+    ]);
   }
   return { ...updated, updatedAt: now };
 }

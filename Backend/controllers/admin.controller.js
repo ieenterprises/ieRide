@@ -404,6 +404,40 @@ async function resolvePayout(req, res) {
   }
 }
 
+async function getPaymentSettings(req, res) {
+  try {
+    const { getEffectivePaystackKeys } = require("../services/settings.service");
+    const info = getEffectivePaystackKeys();
+    return res.status(200).json({
+      configured: info.configured,
+      mode: info.mode,
+      publicKey: info.publicKey,
+      maskedSecretKey: info.maskedSecretKey,
+      updatedAt: info.updatedAt,
+    });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+}
+
+async function updatePaymentSettings(req, res) {
+  try {
+    const { savePaystackKeys } = require("../services/settings.service");
+    const { secretKey, publicKey } = req.body || {};
+    const info = await savePaystackKeys({ secretKey, publicKey });
+    return res.status(200).json({
+      message: "Paystack API keys saved successfully",
+      configured: info.configured,
+      mode: info.mode,
+      publicKey: info.publicKey,
+      maskedSecretKey: info.maskedSecretKey,
+      updatedAt: info.updatedAt,
+    });
+  } catch (err) {
+    return res.status(400).json({ message: err.message });
+  }
+}
+
 module.exports = {
   authAdmin,
   getAdminOverview,
@@ -412,4 +446,6 @@ module.exports = {
   deleteAccount,
   listPayoutRequests,
   resolvePayout,
+  getPaymentSettings,
+  updatePaymentSettings,
 };

@@ -5,6 +5,7 @@ const payoutRequestModel = require("../models/payout-request.model");
 const walletService = require("./wallet.service");
 const { ensureFreshRates } = require("./exchangeRate.service");
 const { convertCurrency, getLiveUnitsPerUsd } = require("../lib/currency");
+const { getEffectivePaystackKeys } = require("./settings.service");
 
 function sendMessageToAccount(...args) {
   // Lazy require avoids circular dependency with socket.js
@@ -17,13 +18,7 @@ const inFlightVerifications = new Map();
 let cachedNgBanks = { fetchedAt: 0, list: [] };
 
 function getPaystackKeys() {
-  const secretKey = String(process.env.PAYSTACK_SECRET_KEY || "").trim();
-  const publicKey = String(process.env.PAYSTACK_PUBLIC_KEY || "").trim();
-  return {
-    secretKey,
-    publicKey,
-    configured: Boolean(secretKey && !secretKey.startsWith("<")),
-  };
+  return getEffectivePaystackKeys();
 }
 
 function paystackHeaders() {

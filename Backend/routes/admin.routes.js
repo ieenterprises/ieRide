@@ -8,5 +8,7 @@ router.post("/suspend-account", adminController.authAdmin, adminController.suspe
 router.delete("/delete-account", adminController.authAdmin, adminController.deleteAccount);
 router.get("/payouts", adminController.authAdmin, adminController.listPayoutRequests);
 router.post("/payouts/resolve", adminController.authAdmin, adminController.resolvePayout);
+router.get("/payment-settings", adminController.authAdmin, adminController.getPaymentSettings);
+router.post("/payment-settings", adminController.authAdmin, adminController.updatePaymentSettings);
 
 module.exports = router;

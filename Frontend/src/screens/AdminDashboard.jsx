@@ -5,8 +5,12 @@ import {
   ArrowLeft,
   Ban,
   CheckCircle2,
+  Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileText,
+  KeyRound,
   Landmark,
   RefreshCw,
   ShieldAlert,
@@ -40,6 +44,56 @@ function AdminDashboard() {
   const [previewDoc, setPreviewDoc] = useState(null);
   const [payouts, setPayouts] = useState([]);
   const [payoutBusyId, setPayoutBusyId] = useState(null);
+  const [paymentSettings, setPaymentSettings] = useState(null);
+  const [secretKeyInput, setSecretKeyInput] = useState("");
+  const [publicKeyInput, setPublicKeyInput] = useState("");
+  const [showSecretKey, setShowSecretKey] = useState(false);
+  const [savingKeys, setSavingKeys] = useState(false);
+  const [keysFeedback, setKeysFeedback] = useState({ type: "", text: "" });
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
+
+  const fetchPaymentSettings = async () => {
+    try {
+      const res = await axios.get(`${import.meta.env.VITE_SERVER_URL}/admin/payment-settings`, {
+        headers: { token },
+      });
+      setPaymentSettings(res.data);
+      if (res.data?.publicKey) {
+        setPublicKeyInput(res.data.publicKey);
+      }
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  const handleSavePaymentSettings = async (e) => {
+    e.preventDefault();
+    setKeysFeedback({ type: "", text: "" });
+    try {
+      setSavingKeys(true);
+      const res = await axios.post(
+        `${import.meta.env.VITE_SERVER_URL}/admin/payment-settings`,
+        {
+          secretKey: secretKeyInput.trim() || undefined,
+          publicKey: publicKeyInput.trim() || undefined,
+        },
+        { headers: { token } }
+      );
+      setPaymentSettings(res.data);
+      setSecretKeyInput("");
+      setKeysFeedback({
+        type: "success",
+        text: res.data?.message || "Paystack API keys saved successfully.",
+      });
+    } catch (err) {
+      setKeysFeedback({
+        type: "error",
+        text: err.response?.data?.message || "Could not save Paystack keys.",
+      });
+    } finally {
+      setSavingKeys(false);
+    }
+  };
 
   const fetchPayouts = async () => {
     try {
@@ -97,6 +151,7 @@ function AdminDashboard() {
   useEffect(() => {
     fetchOverview();
     fetchPayouts();
+    fetchPaymentSettings();
   }, []);
 
   const handleKycDecision = async (accountType, accountId, status) => {
@@ -235,6 +290,7 @@ function AdminDashboard() {
           onClick={() => {
             fetchOverview();
             fetchPayouts();
+            fetchPaymentSettings();
           }}
           className="p-2 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-zinc-800"
           title="Refresh"
@@ -254,6 +310,7 @@ function AdminDashboard() {
             label: `Payouts (${payouts.filter((p) => p.status === "pending" || p.status === "processing").length})`,
             icon: Landmark,
           },
+          { id: "settings", label: "Keys", icon: KeyRound },
         ].map((t) => {
           const Icon = t.icon;
           const active = tab === t.id;
@@ -274,29 +331,31 @@ function AdminDashboard() {
       </div>
 
       {/* Country Filter & Search */}
-      <div className="px-4 pt-3 flex flex-wrap gap-2 shrink-0">
-        <select
-          value={countryFilter}
-          onChange={(e) => setCountryFilter(e.target.value)}
-          className="bg-white border border-zinc-200 px-3 py-2 rounded-lg text-xs font-medium outline-none focus:border-black"
-        >
-          <option value="ALL">All Countries (Global)</option>
-          {COUNTRIES.map((c) => (
-            <option key={c.code} value={c.code}>
-              {c.name} ({c.currencyCode})
-            </option>
-          ))}
-        </select>
-        {tab !== "overview" && tab !== "payouts" && (
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={`Search ${tab} by name, email, phone, or ID...`}
-            className="flex-1 min-w-[180px] bg-white border border-zinc-200 px-3 py-2 rounded-lg text-xs outline-none focus:border-black"
-          />
-        )}
-      </div>
+      {tab !== "settings" && (
+        <div className="px-4 pt-3 flex flex-wrap gap-2 shrink-0">
+          <select
+            value={countryFilter}
+            onChange={(e) => setCountryFilter(e.target.value)}
+            className="bg-white border border-zinc-200 px-3 py-2 rounded-lg text-xs font-medium outline-none focus:border-black"
+          >
+            <option value="ALL">All Countries (Global)</option>
+            {COUNTRIES.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.name} ({c.currencyCode})
+              </option>
+            ))}
+          </select>
+          {tab !== "overview" && tab !== "payouts" && (
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={`Search ${tab} by name, email, phone, or ID...`}
+              className="flex-1 min-w-[180px] bg-white border border-zinc-200 px-3 py-2 rounded-lg text-xs outline-none focus:border-black"
+            />
+          )}
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
         {loading && !data ? (
@@ -535,6 +594,132 @@ function AdminDashboard() {
                 );
               })
           )
+        ) : tab === "settings" ? (
+          <div className="bg-white p-4 rounded-xl border border-zinc-200 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-zinc-900">Paystack API Keys</h2>
+                <p className="text-[11px] text-zinc-500">
+                  Manage your Paystack Secret Key & Public Key directly from the Admin Dashboard.
+                </p>
+              </div>
+              <span
+                className={`text-[10px] font-semibold px-2.5 py-1 rounded-full shrink-0 ${
+                  paymentSettings?.mode === "live"
+                    ? "bg-emerald-100 text-emerald-800"
+                    : paymentSettings?.mode === "test"
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-zinc-100 text-zinc-600"
+                }`}
+              >
+                {paymentSettings?.mode === "live"
+                  ? "Live Mode"
+                  : paymentSettings?.mode === "test"
+                  ? "Test Mode"
+                  : "Not Configured"}
+              </span>
+            </div>
+
+            {paymentSettings?.maskedSecretKey && (
+              <div className="bg-zinc-50 border border-zinc-200 rounded-lg p-3 text-xs space-y-1">
+                <p className="text-zinc-500">
+                  Current Secret Key:{" "}
+                  <strong className="font-mono text-zinc-900">{paymentSettings.maskedSecretKey}</strong>
+                </p>
+                {paymentSettings.updatedAt && (
+                  <p className="text-[10px] text-zinc-400">
+                    Last saved: {new Date(paymentSettings.updatedAt).toLocaleString()}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <form onSubmit={handleSavePaymentSettings} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Paystack Secret Key
+                </label>
+                <div className="relative">
+                  <input
+                    type={showSecretKey ? "text" : "password"}
+                    value={secretKeyInput}
+                    onChange={(e) => setSecretKeyInput(e.target.value)}
+                    placeholder={
+                      paymentSettings?.maskedSecretKey
+                        ? "Enter new sk_live_... or sk_test_... to replace"
+                        : "sk_live_... or sk_test_..."
+                    }
+                    className="w-full bg-zinc-100 px-3 py-2.5 pr-10 rounded-lg text-xs font-mono outline-none focus:ring-2 focus:ring-black"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSecretKey((prev) => !prev)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-900"
+                    aria-label={showSecretKey ? "Hide secret key" : "Show secret key"}
+                  >
+                    {showSecretKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Paystack Public Key
+                </label>
+                <input
+                  type="text"
+                  value={publicKeyInput}
+                  onChange={(e) => setPublicKeyInput(e.target.value)}
+                  placeholder="pk_live_... or pk_test_..."
+                  className="w-full bg-zinc-100 px-3 py-2.5 rounded-lg text-xs font-mono outline-none focus:ring-2 focus:ring-black"
+                />
+              </div>
+
+              {keysFeedback.text && (
+                <p
+                  className={`text-xs font-semibold ${
+                    keysFeedback.type === "success" ? "text-emerald-700" : "text-red-600"
+                  }`}
+                >
+                  {keysFeedback.text}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={savingKeys}
+                className="w-full py-2.5 rounded-lg bg-black hover:bg-zinc-800 text-white text-xs font-semibold disabled:opacity-60 cursor-pointer"
+              >
+                {savingKeys ? "Saving Keys..." : "Save Paystack Keys"}
+              </button>
+            </form>
+
+            <div className="pt-2 border-t space-y-1.5">
+              <p className="text-xs font-semibold text-zinc-700">Paystack Webhook URL</p>
+              <div className="flex items-center gap-2 bg-zinc-50 border border-zinc-200 rounded-lg px-3 py-2">
+                <code className="text-[11px] text-zinc-800 truncate flex-1">
+                  {`${import.meta.env.VITE_SERVER_URL}/payment/webhook`}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(
+                      `${import.meta.env.VITE_SERVER_URL}/payment/webhook`
+                    );
+                    setCopiedWebhook(true);
+                    setTimeout(() => setCopiedWebhook(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-700 hover:text-black shrink-0"
+                >
+                  <Copy size={13} />
+                  {copiedWebhook ? "Copied" : "Copy"}
+                </button>
+              </div>
+              <p className="text-[10px] text-zinc-400">
+                Paste your deployed server&apos;s webhook URL into Paystack Dashboard → Settings → API Keys &amp; Webhooks.
+              </p>
+            </div>
+          </div>
         ) : tab === "users" ? (
           filteredUsers.map((u) => (
             <div key={u._id} className="bg-white p-3.5 rounded-xl border border-zinc-200 space-y-2">
