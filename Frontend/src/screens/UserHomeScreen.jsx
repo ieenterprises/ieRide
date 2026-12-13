@@ -63,6 +63,10 @@ function UserHomeScreen() {
     durationSeconds: 0,
   });
   const [driverLocation, setDriverLocation] = useState(null);
+  const driverLocationRef = useRef(null);
+  driverLocationRef.current = driverLocation;
+  const confirmedRideRef = useRef(null);
+  const pickupCoordsRef = useRef(null);
   const [nearbyDrivers, setNearbyDrivers] = useState([]);
   const [rideStarted, setRideStarted] = useState(false);
   const [currency, setCurrency] = useState({ code: "NGN", symbol: "₦" });
@@ -76,6 +80,7 @@ function UserHomeScreen() {
   const [pickupCoords, setPickupCoords] = useState(() =>
     cachedInitialGps ? [cachedInitialGps.lat, cachedInitialGps.lng] : null
   );
+  pickupCoordsRef.current = pickupCoords;
   const [manualPickupPin, setManualPickupPin] = useState(false);
   const manualPickupPinRef = useRef(false);
   const bestAccuracyRef = useRef(Infinity);
@@ -100,6 +105,7 @@ function UserHomeScreen() {
   const [activeRideId, setActiveRideId] = useState(null);
   const [driverBids, setDriverBids] = useState([]);
   const [confirmedRideData, setConfirmedRideData] = useState(null);
+  confirmedRideRef.current = confirmedRideData;
   const rideTimeout = useRef(null);
 
   // Panels
@@ -736,7 +742,7 @@ function UserHomeScreen() {
 
     socket.on("captain-location-updated", ({ ltd, lng }) => {
       if (ltd != null && lng != null) {
-        setDriverLocation([ltd, lng]);
+        setDriverLocation([Number(ltd), Number(lng)]);
       }
     });
 
@@ -767,9 +773,19 @@ function UserHomeScreen() {
     socket.on("ride-started", async (data) => {
       Console.log("Ride started");
       setRideStarted(true);
+      setConfirmedRideData((prev) => (prev ? { ...prev, status: "ongoing" } : data));
+      const coords = data?.captain?.location?.coordinates;
+      if (
+        !driverLocationRef.current &&
+        Array.isArray(coords) &&
+        coords.length === 2 &&
+        (coords[0] !== 0 || coords[1] !== 0)
+      ) {
+        setDriverLocation([Number(coords[1]), Number(coords[0])]);
+      }
       try {
-        const pLat = data?.pickupLat ?? confirmedRideData?.pickupLat ?? pickupCoords?.[0];
-        const pLng = data?.pickupLng ?? confirmedRideData?.pickupLng ?? pickupCoords?.[1];
+        const pLat = data?.pickupLat ?? confirmedRideRef.current?.pickupLat ?? pickupCoordsRef.current?.[0];
+        const pLng = data?.pickupLng ?? confirmedRideRef.current?.pickupLng ?? pickupCoordsRef.current?.[1];
         const coordsParams =
           pLat != null && pLng != null ? `&pickupLat=${pLat}&pickupLng=${pLng}` : "";
         const res = await axios.get(
@@ -784,7 +800,7 @@ function UserHomeScreen() {
             distanceMeters: Number(res.data.distanceMeters || 0),
             durationSeconds: Number(res.data.durationSeconds || 0),
           });
-          if (!driverLocation && res.data.coordinates.length > 0) {
+          if (!driverLocationRef.current && res.data.coordinates.length > 0) {
             setDriverLocation(res.data.coordinates[0]);
           }
         }

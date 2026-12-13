@@ -823,22 +823,57 @@ function CaptainHomeScreen() {
     const isActiveRide = showBtn === "otp" || showBtn === "end-ride";
     if (!isActiveRide) return;
 
+    let lastFixTs = 0;
+
+    const applyActiveFix = (position) => {
+      const { latitude, longitude, accuracy } = position.coords;
+      if (isCoarseIpFix(latitude, longitude, accuracy)) return;
+      lastFixTs = Date.now();
+      saveAccurateGps(latitude, longitude, accuracy);
+      setManualDriverLocation(null);
+      manualDriverLocationRef.current = null;
+      setRiderLocation({ ltd: latitude, lng: longitude });
+      socket.emit("update-location-captain", {
+        userId: captain._id,
+        rideId: newRide?._id,
+        location: { ltd: latitude, lng: longitude },
+      });
+    };
+
+    const requestNetworkFallback = () => {
+      navigator.geolocation.getCurrentPosition(
+        applyActiveFix,
+        () => {},
+        { enableHighAccuracy: false, maximumAge: 5000, timeout: 10000 }
+      );
+    };
+
+    // Immediately grab an accurate fix (both hardware GPS and Wi-Fi/network) when ride becomes active
+    navigator.geolocation.getCurrentPosition(applyActiveFix, requestNetworkFallback, {
+      enableHighAccuracy: true,
+      maximumAge: 2000,
+      timeout: 12000,
+    });
+
     const watchId = navigator.geolocation.watchPosition(
-      (position) => {
-        const { latitude, longitude } = position.coords;
-        setManualDriverLocation(null);
-        setRiderLocation({ ltd: latitude, lng: longitude });
-        socket.emit("update-location-captain", {
-          userId: captain._id,
-          rideId: newRide?._id,
-          location: { ltd: latitude, lng: longitude },
-        });
+      applyActiveFix,
+      () => {
+        requestNetworkFallback();
       },
-      (err) => console.error("GPS watch error:", err),
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 }
     );
 
-    return () => navigator.geolocation.clearWatch(watchId);
+    // Backup poll every 4s in case watchPosition stalls indoors or on a laptop/tablet
+    const pollTimer = setInterval(() => {
+      if (Date.now() - lastFixTs >= 4000) {
+        requestNetworkFallback();
+      }
+    }, 4000);
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+      clearInterval(pollTimer);
+    };
   }, [captain?._id, showBtn, newRide?._id]);
 
   useEffect(() => {
@@ -943,7 +978,8 @@ function CaptainHomeScreen() {
       });
     };
     pushPresence();
-    const timer = setInterval(pushPresence, 12000);
+    const intervalMs = isNavActive || showBtn === "otp" ? 4000 : 12000;
+    const timer = setInterval(pushPresence, intervalMs);
     return () => clearInterval(timer);
   }, [captain?._id, driverPoint?.[0], driverPoint?.[1], isNavActive, showBtn, newRide?._id]);
 
