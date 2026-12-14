@@ -294,3 +294,133 @@ export function shouldAcceptCoPrimaryFix({
   }
   return incomingAccuracy <= lastAccuracy * 1.35 || elapsed >= 1200;
 }
+
+/**
+ * Shortest signed angular difference (-180..180) from currentDeg to targetDeg.
+ */
+export function shortestAngleDelta(currentDeg, targetDeg) {
+  return ((targetDeg - currentDeg + 540) % 360) - 180;
+}
+
+/**
+ * Detects whether a route payload is the backend's straight-line fallback
+ * (e.g. when OSRM/Routes timed out) so the browser can upgrade it via Google DirectionsService.
+ */
+export function isStraightLineFallbackRoute(routeData) {
+  if (!routeData) return false;
+  if (routeData.isFallback) return true;
+  const steps = Array.isArray(routeData.steps) ? routeData.steps : [];
+  if (
+    steps.length <= 2 &&
+    steps[0]?.instruction === "Proceed along the route toward your destination"
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Uses the already-loaded Google Maps JS SDK DirectionsService in the browser
+ * to compute a real road-following driving route (bridges, turns, streets).
+ */
+export async function refineRouteWithGoogleDirections({ origin, destination }) {
+  const gmaps = typeof window !== "undefined" ? window.google?.maps : null;
+  if (!gmaps?.DirectionsService || !origin || !destination) return null;
+
+  const originParam = Array.isArray(origin)
+    ? { lat: Number(origin[0]), lng: Number(origin[1]) }
+    : origin;
+  const destParam = Array.isArray(destination)
+    ? { lat: Number(destination[0]), lng: Number(destination[1]) }
+    : destination;
+
+  try {
+    const service = new gmaps.DirectionsService();
+    const result = await service.route({
+      origin: originParam,
+      destination: destParam,
+      travelMode: gmaps.TravelMode?.DRIVING || "DRIVING",
+    });
+    const leg0 = result?.routes?.[0]?.legs?.[0];
+    if (!leg0) return null;
+
+    const coordinates = [];
+    const steps = [];
+    for (const s of leg0.steps || []) {
+      const pathPts = Array.isArray(s.path) ? s.path : [];
+      for (const pt of pathPts) {
+        const lat = typeof pt.lat === "function" ? pt.lat() : pt.lat;
+        const lng = typeof pt.lng === "function" ? pt.lng() : pt.lng;
+        if (lat == null || lng == null) continue;
+        const prev = coordinates[coordinates.length - 1];
+        if (!prev || prev[0] !== lat || prev[1] !== lng) {
+          coordinates.push([lat, lng]);
+        }
+      }
+      const sLat = typeof s.start_location?.lat === "function" ? s.start_location.lat() : s.start_location?.lat;
+      const sLng = typeof s.start_location?.lng === "function" ? s.start_location.lng() : s.start_location?.lng;
+      const eLat = typeof s.end_location?.lat === "function" ? s.end_location.lat() : s.end_location?.lat;
+      const eLng = typeof s.end_location?.lng === "function" ? s.end_location.lng() : s.end_location?.lng;
+      const instruction = String(s.instructions || "")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (sLat != null && sLng != null) {
+        steps.push({
+          instruction: instruction || "Continue along route",
+          maneuver: String(s.maneuver || "straight").toLowerCase(),
+          location: [Number(sLat), Number(sLng)],
+          endLocation: eLat != null && eLng != null ? [Number(eLat), Number(eLng)] : null,
+          distanceMeters: Number(s.distance?.value || 0),
+          durationSeconds: Number(s.duration?.value || 0),
+        });
+      }
+    }
+
+    if (coordinates.length < 2) return null;
+    return {
+      coordinates,
+      steps,
+      distanceMeters: Number(leg0.distance?.value || 0),
+      durationSeconds: Number(leg0.duration?.value || 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetches a fresh road route from a live off-route position to the destination.
+ */
+export async function fetchUpdatedRoute({ origin, destination, serverUrl }) {
+  if (
+    !Array.isArray(origin) ||
+    origin[0] == null ||
+    origin[1] == null ||
+    !destination ||
+    !serverUrl
+  ) {
+    return null;
+  }
+  const lat = Number(origin[0]);
+  const lng = Number(origin[1]);
+  const url = `${serverUrl}/map/get-route?pickup=${encodeURIComponent(
+    `${lat},${lng}`
+  )}&destination=${encodeURIComponent(destination)}&pickupLat=${lat}&pickupLng=${lng}`;
+  const res = await fetch(url);
+  if (!res.ok) return refineRouteWithGoogleDirections({ origin: [lat, lng], destination });
+  const data = await res.json();
+  if (isStraightLineFallbackRoute(data)) {
+    const refined = await refineRouteWithGoogleDirections({ origin: [lat, lng], destination });
+    if (refined) return refined;
+  }
+  if (!Array.isArray(data?.coordinates) || data.coordinates.length < 2) {
+    return refineRouteWithGoogleDirections({ origin: [lat, lng], destination });
+  }
+  return {
+    coordinates: data.coordinates,
+    steps: Array.isArray(data.steps) ? data.steps : [],
+    distanceMeters: Number(data.distanceMeters || 0),
+    durationSeconds: Number(data.durationSeconds || 0),
+  };
+}

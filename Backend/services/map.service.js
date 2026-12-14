@@ -408,39 +408,49 @@ module.exports.getRouteGeometry = async (origin, destination, options = {}) => {
       )}`;
       const dirRes = await axios.get(dirUrl, { timeout: 8000 });
       const route0 = dirRes.data?.routes?.[0];
-      const encoded = route0?.overview_polyline?.points;
-      if (encoded) {
-        const coords = decodePolyline(encoded);
-        if (coords.length > 1) {
-          const leg0 = route0?.legs?.[0];
-          const steps = (leg0?.steps || [])
-            .map((s) => {
-              const instruction = stripHtmlTags(s?.html_instructions || "");
-              const sLat = s?.start_location?.lat;
-              const sLng = s?.start_location?.lng;
-              const eLat = s?.end_location?.lat;
-              const eLng = s?.end_location?.lng;
-              if (sLat == null || sLng == null) return null;
-              return {
-                instruction: instruction || "Continue along route",
-                maneuver: normalizeManeuverType(s?.maneuver, instruction),
-                location: [Number(sLat), Number(sLng)],
-                endLocation: eLat != null && eLng != null ? [Number(eLat), Number(eLng)] : null,
-                distanceMeters: Number(s?.distance?.value || 0),
-                durationSeconds: Number(s?.duration?.value || 0),
-              };
-            })
-            .filter(Boolean);
-
-          return {
-            pickup: [from.ltd, from.lng],
-            destination: [to.ltd, to.lng],
-            coordinates: coords,
-            distanceMeters: Number(leg0?.distance?.value || 0),
-            durationSeconds: Number(leg0?.duration?.value || 0),
-            steps,
-          };
+      const leg0 = route0?.legs?.[0];
+      const detailedCoords = [];
+      for (const s of leg0?.steps || []) {
+        const stepEncoded = s?.polyline?.points;
+        if (!stepEncoded) continue;
+        const stepPts = decodePolyline(stepEncoded);
+        for (const pt of stepPts) {
+          const prev = detailedCoords[detailedCoords.length - 1];
+          if (!prev || prev[0] !== pt[0] || prev[1] !== pt[1]) {
+            detailedCoords.push(pt);
+          }
         }
+      }
+      const encoded = route0?.overview_polyline?.points;
+      const coords = detailedCoords.length > 1 ? detailedCoords : encoded ? decodePolyline(encoded) : [];
+      if (coords.length > 1) {
+        const steps = (leg0?.steps || [])
+          .map((s) => {
+            const instruction = stripHtmlTags(s?.html_instructions || "");
+            const sLat = s?.start_location?.lat;
+            const sLng = s?.start_location?.lng;
+            const eLat = s?.end_location?.lat;
+            const eLng = s?.end_location?.lng;
+            if (sLat == null || sLng == null) return null;
+            return {
+              instruction: instruction || "Continue along route",
+              maneuver: normalizeManeuverType(s?.maneuver, instruction),
+              location: [Number(sLat), Number(sLng)],
+              endLocation: eLat != null && eLng != null ? [Number(eLat), Number(eLng)] : null,
+              distanceMeters: Number(s?.distance?.value || 0),
+              durationSeconds: Number(s?.duration?.value || 0),
+            };
+          })
+          .filter(Boolean);
+
+        return {
+          pickup: [from.ltd, from.lng],
+          destination: [to.ltd, to.lng],
+          coordinates: coords,
+          distanceMeters: Number(leg0?.distance?.value || 0),
+          durationSeconds: Number(leg0?.duration?.value || 0),
+          steps,
+        };
       }
     } catch {
       // Fall through to OSRM
@@ -505,6 +515,7 @@ module.exports.getRouteGeometry = async (origin, destination, options = {}) => {
     coordinates,
     distanceMeters: distM,
     durationSeconds: Math.max(60, Math.round((distM / 1000 / 32) * 3600)),
+    isFallback: true,
     steps: [
       {
         instruction: "Proceed along the route toward your destination",

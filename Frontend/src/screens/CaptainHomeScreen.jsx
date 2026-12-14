@@ -17,7 +17,12 @@ import {
   saveAccurateGps,
 } from "../utils/geo";
 import NavigationHud from "../components/NavigationHud";
-import { computeLiveNavigationState, shouldAcceptCoPrimaryFix } from "../utils/navigation";
+import {
+  computeLiveNavigationState,
+  fetchUpdatedRoute,
+  refineRouteWithGoogleDirections,
+  shouldAcceptCoPrimaryFix,
+} from "../utils/navigation";
 import {
   buildPaystackCallbackUrl,
   consumePaystackRedirectReference,
@@ -1039,6 +1044,69 @@ function CaptainHomeScreen() {
   const activeDriverPin =
     isNavActive && navState?.snappedPoint ? navState.snappedPoint : driverPoint;
 
+  const lastRerouteAtRef = useRef(0);
+  const reroutingRef = useRef(false);
+  const lastRefinedKeyRef = useRef("");
+  useEffect(() => {
+    if (routeCoords.length < 2) return;
+    const firstInst = routeMeta.steps?.[0]?.instruction || "";
+    const looksLikeFallback =
+      routeMeta.steps.length === 0 ||
+      (routeMeta.steps.length <= 2 &&
+        firstInst === "Proceed along the route toward your destination");
+    if (!looksLikeFallback) return;
+    const key = `${routeCoords[0]?.[0]},${routeCoords[0]?.[1]}->${routeCoords[routeCoords.length - 1]?.[0]},${routeCoords[routeCoords.length - 1]?.[1]}`;
+    if (lastRefinedKeyRef.current === key) return;
+    lastRefinedKeyRef.current = key;
+    refineRouteWithGoogleDirections({
+      origin: routeCoords[0],
+      destination: routeCoords[routeCoords.length - 1],
+    }).then((refined) => {
+      if (!refined) return;
+      setRouteCoords(refined.coordinates);
+      setRouteMeta({
+        steps: refined.steps,
+        distanceMeters: refined.distanceMeters,
+        durationSeconds: refined.durationSeconds,
+      });
+    });
+  }, [routeCoords, routeMeta.steps]);
+
+  useEffect(() => {
+    if (
+      !isNavActive ||
+      !navState ||
+      navState.offRouteMeters <= 75 ||
+      !newRide?.destination ||
+      !Array.isArray(driverPoint) ||
+      reroutingRef.current
+    ) {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastRerouteAtRef.current < 10000) return;
+    reroutingRef.current = true;
+    lastRerouteAtRef.current = now;
+    fetchUpdatedRoute({
+      origin: driverPoint,
+      destination: newRide.destination,
+      serverUrl: import.meta.env.VITE_SERVER_URL,
+    })
+      .then((updated) => {
+        if (!updated) return;
+        setRouteCoords(updated.coordinates);
+        setRouteMeta({
+          steps: updated.steps,
+          distanceMeters: updated.distanceMeters,
+          durationSeconds: updated.durationSeconds,
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        reroutingRef.current = false;
+      });
+  }, [isNavActive, navState?.offRouteMeters, driverPoint?.[0], driverPoint?.[1], newRide?.destination]);
+
   return (
     <div className="relative w-full h-dvh overflow-hidden">
       <Alert
@@ -1063,6 +1131,7 @@ function CaptainHomeScreen() {
           userPinLabel="Rider"
           navigationMode={isNavActive}
           navigationRemainingCoords={navState?.remainingCoords || null}
+          navigationBearingDeg={navState?.bearingDeg ?? null}
           etaLabel={
             etaToPickup
               ? etaToPickup.arrived

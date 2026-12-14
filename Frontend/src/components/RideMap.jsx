@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { shortestAngleDelta } from "../utils/navigation";
 
 const ENV_GOOGLE_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API;
 const hasEnvGoogleKey = Boolean(ENV_GOOGLE_API_KEY && !ENV_GOOGLE_API_KEY.startsWith("<"));
@@ -173,6 +174,13 @@ function createHtmlOverlay(
       this.position = pos;
       this.draw();
     }
+    updateBearing(deg) {
+      if (!this.div || !Number.isFinite(deg)) return;
+      const target = this.div.querySelector("[data-nav-rotate]");
+      if (target) {
+        target.style.transform = `rotate(${deg}deg)`;
+      }
+    }
   }
   const overlay = new HtmlOverlay();
   overlay.setMap(map);
@@ -194,6 +202,39 @@ const vehicleImage = {
   bike: "/bike-pin.png",
 };
 
+/**
+ * Top-down 3D-shaded navigation vehicle SVG facing North (0 deg),
+ * so rotating by route bearingDeg always aligns the vehicle nose along the road.
+ */
+function getNavVehicleSvg(vehicleType = "car", size = 54) {
+  const type = String(vehicleType || "car").toLowerCase();
+  if (type === "bike") {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" style="display:block;filter:drop-shadow(0 5px 7px rgba(0,0,0,0.45));">
+      <polygon points="32,2 44,20 20,20" fill="rgba(16,185,129,0.28)" />
+      <rect x="27" y="13" width="10" height="38" rx="5" fill="#18181b" stroke="#ffffff" stroke-width="2" />
+      <rect x="20" y="21" width="24" height="4" rx="2" fill="#e4e4e7" />
+      <rect x="29" y="14" width="6" height="6" rx="2" fill="#10b981" />
+      <rect x="28" y="26" width="8" height="15" rx="3" fill="#3f3f46" />
+      <rect x="30" y="47" width="4" height="3" rx="1" fill="#ef4444" />
+    </svg>`;
+  }
+  const bodyColor = type === "auto" ? "#16a34a" : type === "bus" ? "#e2e8f0" : "#f8fafc";
+  const roofColor = type === "auto" ? "#facc15" : type === "bus" ? "#cbd5e1" : "#ffffff";
+  const width = type === "bus" ? 30 : 28;
+  const x = (64 - width) / 2;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" style="display:block;filter:drop-shadow(0 6px 8px rgba(0,0,0,0.5));">
+    <polygon points="32,1 46,20 18,20" fill="rgba(16,185,129,0.28)" />
+    <rect x="${x}" y="12" width="${width}" height="42" rx="9" fill="${bodyColor}" stroke="#0f172a" stroke-width="2" />
+    <rect x="${x + 3}" y="18" width="${width - 6}" height="10" rx="3" fill="#1e293b" />
+    <rect x="${x + 4}" y="27" width="${width - 8}" height="14" rx="4" fill="${roofColor}" stroke="#cbd5e1" stroke-width="1" />
+    <rect x="${x + 4}" y="42" width="${width - 8}" height="6" rx="2" fill="#334155" />
+    <rect x="${x + 4}" y="13" width="6" height="3" rx="1.5" fill="#fef08a" />
+    <rect x="${x + width - 10}" y="13" width="6" height="3" rx="1.5" fill="#fef08a" />
+    <rect x="${x + 4}" y="50" width="6" height="2.5" rx="1" fill="#ef4444" />
+    <rect x="${x + width - 10}" y="50" width="6" height="2.5" rx="1" fill="#ef4444" />
+  </svg>`;
+}
+
 function GoogleRideMap({
   center,
   routeCoords = [],
@@ -212,6 +253,7 @@ function GoogleRideMap({
   nearbyDrivers = [],
   navigationMode = false,
   navigationRemainingCoords = null,
+  navigationBearingDeg = null,
   onFallback,
 }) {
   const containerRef = useRef(null);
@@ -225,6 +267,7 @@ function GoogleRideMap({
   const nearbyDriverOverlaysRef = useRef(new Map());
   const carMetaRef = useRef("");
   const carPosRef = useRef(null);
+  const carBearingRef = useRef(0);
   const carAnimRef = useRef(null);
   const userOverlayRef = useRef(null);
   const hasCenteredRef = useRef(false);
@@ -453,11 +496,16 @@ function GoogleRideMap({
 
     const imgSrc = vehicleImage[vehicleType] || "/car-pin.png";
     const metaKey = `${imgSrc}|${etaLabel}|${Boolean(draggableDriverPin)}|${Boolean(navigationMode)}`;
+    const hasBearing = navigationMode && Number.isFinite(navigationBearingDeg);
+    const targetBearing = hasBearing ? navigationBearingDeg : carBearingRef.current;
 
-    // Smoothly glide existing 3D vehicle overlay along the street instead of jumping
+    // Smoothly glide & rotate existing 3D vehicle overlay along the route line instead of jumping
     if (carOverlayRef.current && carMetaRef.current === metaKey && !draggableDriverPin) {
       const fromPos = carPosRef.current || driverLocation;
       const toPos = [driverLocation[0], driverLocation[1]];
+      const fromBearing = carBearingRef.current || 0;
+      const bearingDelta = hasBearing ? shortestAngleDelta(fromBearing, targetBearing) : 0;
+
       if (carAnimRef.current) {
         cancelAnimationFrame(carAnimRef.current);
         carAnimRef.current = null;
@@ -466,6 +514,10 @@ function GoogleRideMap({
       if (distDeg < 0.000005 || distDeg > 0.03) {
         carPosRef.current = toPos;
         carOverlayRef.current.updatePosition(toPos);
+        if (hasBearing) {
+          carBearingRef.current = targetBearing;
+          carOverlayRef.current.updateBearing(targetBearing);
+        }
       } else {
         const startTs = performance.now();
         const durationMs = 680;
@@ -476,9 +528,14 @@ function GoogleRideMap({
             fromPos[0] + (toPos[0] - fromPos[0]) * eased,
             fromPos[1] + (toPos[1] - fromPos[1]) * eased,
           ];
+          const curBearing = fromBearing + bearingDelta * eased;
           carPosRef.current = cur;
+          carBearingRef.current = curBearing;
           if (carOverlayRef.current) {
             carOverlayRef.current.updatePosition(cur);
+            if (hasBearing) {
+              carOverlayRef.current.updateBearing(curBearing);
+            }
           }
           if (t < 1) {
             carAnimRef.current = requestAnimationFrame(stepAnim);
@@ -505,8 +562,16 @@ function GoogleRideMap({
 
     const carSize = navigationMode ? 54 : 44;
     const navHalo = navigationMode
-      ? `<div style="position:absolute;bottom:2px;width:48px;height:48px;border-radius:50%;background:radial-gradient(circle, rgba(16,185,129,0.35) 0%, rgba(16,185,129,0) 72%);pointer-events:none;"></div>`
+      ? `<div style="position:absolute;inset:0;margin:auto;width:54px;height:54px;border-radius:50%;background:radial-gradient(circle, rgba(16,185,129,0.35) 0%, rgba(16,185,129,0) 72%);pointer-events:none;"></div>`
       : "";
+
+    const initialBearing = hasBearing ? navigationBearingDeg : 0;
+    carBearingRef.current = initialBearing;
+    const vehicleBodyHtml = navigationMode
+      ? `<div data-nav-rotate style="position:relative;width:${carSize}px;height:${carSize}px;transform:rotate(${initialBearing}deg);transform-origin:center center;transition:transform 0.25s ease-out;pointer-events:none;">
+          ${getNavVehicleSvg(vehicleType, carSize)}
+        </div>`
+      : `<img src="${imgSrc}" style="position:relative;width:${carSize}px;height:${carSize}px;object-fit:contain;filter:drop-shadow(0 6px 8px rgba(0,0,0,0.5));pointer-events:none;" />`;
 
     carMetaRef.current = metaKey;
     carPosRef.current = [driverLocation[0], driverLocation[1]];
@@ -517,7 +582,7 @@ function GoogleRideMap({
       `<div style="position:relative;display:flex;flex-direction:column;align-items:center;">
         ${bubbleHtml}
         ${navHalo}
-        <img src="${imgSrc}" style="position:relative;width:${carSize}px;height:${carSize}px;object-fit:contain;filter:drop-shadow(0 6px 8px rgba(0,0,0,0.5));pointer-events:none;" />
+        ${vehicleBodyHtml}
       </div>`,
       { x: 0.5, y: etaLabel ? 0.72 : 0.5 },
       null,
@@ -532,6 +597,7 @@ function GoogleRideMap({
     etaLabel,
     vehicleType,
     navigationMode,
+    navigationBearingDeg,
   ]);
 
   useEffect(() => {
