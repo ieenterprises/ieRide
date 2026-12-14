@@ -324,8 +324,7 @@ export function isStraightLineFallbackRoute(routeData) {
  * to compute a real road-following driving route (bridges, turns, streets).
  */
 export async function refineRouteWithGoogleDirections({ origin, destination }) {
-  const gmaps = typeof window !== "undefined" ? window.google?.maps : null;
-  if (!gmaps?.DirectionsService || !origin || !destination) return null;
+  if (!origin || !destination) return null;
 
   const originParam = Array.isArray(origin)
     ? { lat: Number(origin[0]), lng: Number(origin[1]) }
@@ -334,59 +333,114 @@ export async function refineRouteWithGoogleDirections({ origin, destination }) {
     ? { lat: Number(destination[0]), lng: Number(destination[1]) }
     : destination;
 
-  try {
-    const service = new gmaps.DirectionsService();
-    const result = await service.route({
-      origin: originParam,
-      destination: destParam,
-      travelMode: gmaps.TravelMode?.DRIVING || "DRIVING",
-    });
-    const leg0 = result?.routes?.[0]?.legs?.[0];
-    if (!leg0) return null;
-
-    const coordinates = [];
-    const steps = [];
-    for (const s of leg0.steps || []) {
-      const pathPts = Array.isArray(s.path) ? s.path : [];
-      for (const pt of pathPts) {
-        const lat = typeof pt.lat === "function" ? pt.lat() : pt.lat;
-        const lng = typeof pt.lng === "function" ? pt.lng() : pt.lng;
-        if (lat == null || lng == null) continue;
-        const prev = coordinates[coordinates.length - 1];
-        if (!prev || prev[0] !== lat || prev[1] !== lng) {
-          coordinates.push([lat, lng]);
+  const gmaps = typeof window !== "undefined" ? window.google?.maps : null;
+  if (gmaps?.DirectionsService) {
+    try {
+      const service = new gmaps.DirectionsService();
+      const result = await service.route({
+        origin: originParam,
+        destination: destParam,
+        travelMode: gmaps.TravelMode?.DRIVING || "DRIVING",
+      });
+      const leg0 = result?.routes?.[0]?.legs?.[0];
+      if (leg0) {
+        const coordinates = [];
+        const steps = [];
+        for (const s of leg0.steps || []) {
+          const pathPts = Array.isArray(s.path) ? s.path : [];
+          for (const pt of pathPts) {
+            const lat = typeof pt.lat === "function" ? pt.lat() : pt.lat;
+            const lng = typeof pt.lng === "function" ? pt.lng() : pt.lng;
+            if (lat == null || lng == null) continue;
+            const prev = coordinates[coordinates.length - 1];
+            if (!prev || prev[0] !== lat || prev[1] !== lng) {
+              coordinates.push([lat, lng]);
+            }
+          }
+          const sLat = typeof s.start_location?.lat === "function" ? s.start_location.lat() : s.start_location?.lat;
+          const sLng = typeof s.start_location?.lng === "function" ? s.start_location.lng() : s.start_location?.lng;
+          const eLat = typeof s.end_location?.lat === "function" ? s.end_location.lat() : s.end_location?.lat;
+          const eLng = typeof s.end_location?.lng === "function" ? s.end_location.lng() : s.end_location?.lng;
+          const instruction = String(s.instructions || "")
+            .replace(/<[^>]+>/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+          if (sLat != null && sLng != null) {
+            steps.push({
+              instruction: instruction || "Continue along route",
+              maneuver: String(s.maneuver || "straight").toLowerCase(),
+              location: [Number(sLat), Number(sLng)],
+              endLocation: eLat != null && eLng != null ? [Number(eLat), Number(eLng)] : null,
+              distanceMeters: Number(s.distance?.value || 0),
+              durationSeconds: Number(s.duration?.value || 0),
+            });
+          }
+        }
+        if (coordinates.length >= 2) {
+          return {
+            coordinates,
+            steps,
+            distanceMeters: Number(leg0.distance?.value || 0),
+            durationSeconds: Number(leg0.duration?.value || 0),
+          };
         }
       }
-      const sLat = typeof s.start_location?.lat === "function" ? s.start_location.lat() : s.start_location?.lat;
-      const sLng = typeof s.start_location?.lng === "function" ? s.start_location.lng() : s.start_location?.lng;
-      const eLat = typeof s.end_location?.lat === "function" ? s.end_location.lat() : s.end_location?.lat;
-      const eLng = typeof s.end_location?.lng === "function" ? s.end_location.lng() : s.end_location?.lng;
-      const instruction = String(s.instructions || "")
-        .replace(/<[^>]+>/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-      if (sLat != null && sLng != null) {
-        steps.push({
-          instruction: instruction || "Continue along route",
-          maneuver: String(s.maneuver || "straight").toLowerCase(),
-          location: [Number(sLat), Number(sLng)],
-          endLocation: eLat != null && eLng != null ? [Number(eLat), Number(eLng)] : null,
-          distanceMeters: Number(s.distance?.value || 0),
-          durationSeconds: Number(s.duration?.value || 0),
-        });
-      }
+    } catch {
+      // Fall through to OSRM browser fallback
     }
-
-    if (coordinates.length < 2) return null;
-    return {
-      coordinates,
-      steps,
-      distanceMeters: Number(leg0.distance?.value || 0),
-      durationSeconds: Number(leg0.duration?.value || 0),
-    };
-  } catch {
-    return null;
   }
+
+  // Direct OSRM street routing fallback when Google DirectionsService is unavailable or denied
+  if (
+    typeof originParam?.lat === "number" &&
+    typeof originParam?.lng === "number" &&
+    typeof destParam?.lat === "number" &&
+    typeof destParam?.lng === "number"
+  ) {
+    try {
+      const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${originParam.lng},${originParam.lat};${destParam.lng},${destParam.lat}?overview=full&geometries=geojson&steps=true`;
+      const res = await fetch(osrmUrl);
+      if (res.ok) {
+        const data = await res.json();
+        const route0 = data?.routes?.[0];
+        const coords = route0?.geometry?.coordinates;
+        if (Array.isArray(coords) && coords.length >= 2) {
+          const steps = (route0?.legs?.[0]?.steps || [])
+            .map((s) => {
+              const loc = s?.maneuver?.location;
+              if (!Array.isArray(loc) || loc.length < 2) return null;
+              const road = s?.name ? ` onto ${s.name}` : "";
+              const mod = s?.maneuver?.modifier ? `${s.maneuver.modifier} ` : "";
+              const type = s?.maneuver?.type || "continue";
+              const instruction =
+                type === "arrive"
+                  ? "Arrive at your destination"
+                  : type === "depart"
+                  ? `Head ${mod}${road ? `on ${s.name}` : ""}`.trim()
+                  : `Turn ${mod}${road}`.trim();
+              return {
+                instruction: instruction || "Continue along route",
+                maneuver: `${type} ${s?.maneuver?.modifier || ""}`.trim().toLowerCase(),
+                location: [Number(loc[1]), Number(loc[0])],
+                endLocation: null,
+                distanceMeters: Number(s?.distance || 0),
+                durationSeconds: Number(s?.duration || 0),
+              };
+            })
+            .filter(Boolean);
+          return {
+            coordinates: coords.map(([lng, lat]) => [lat, lng]),
+            steps,
+            distanceMeters: Number(route0?.distance || 0),
+            durationSeconds: Number(route0?.duration || 0),
+          };
+        }
+      }
+    } catch {
+      // Ignore network errors
+    }
+  }
+  return null;
 }
 
 /**

@@ -463,7 +463,10 @@ module.exports.getRouteGeometry = async (origin, destination, options = {}) => {
   ];
   for (const osrmUrl of routingUrls) {
     try {
-      const routeRes = await axios.get(osrmUrl, { timeout: 10000 });
+      const routeRes = await axios.get(osrmUrl, {
+        timeout: 10000,
+        headers: { "User-Agent": "ieRide-Backend/1.0" },
+      });
       const route0 = routeRes.data?.routes?.[0];
       const coords = route0?.geometry?.coordinates;
       if (Array.isArray(coords) && coords.length > 1) {

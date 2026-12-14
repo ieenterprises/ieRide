@@ -1057,12 +1057,13 @@ function CaptainHomeScreen() {
     if (!looksLikeFallback) return;
     const key = `${routeCoords[0]?.[0]},${routeCoords[0]?.[1]}->${routeCoords[routeCoords.length - 1]?.[0]},${routeCoords[routeCoords.length - 1]?.[1]}`;
     if (lastRefinedKeyRef.current === key) return;
-    lastRefinedKeyRef.current = key;
+    let cancelled = false;
     refineRouteWithGoogleDirections({
       origin: routeCoords[0],
       destination: routeCoords[routeCoords.length - 1],
     }).then((refined) => {
-      if (!refined) return;
+      if (cancelled || !refined) return;
+      lastRefinedKeyRef.current = key;
       setRouteCoords(refined.coordinates);
       setRouteMeta({
         steps: refined.steps,
@@ -1070,6 +1071,9 @@ function CaptainHomeScreen() {
         durationSeconds: refined.durationSeconds,
       });
     });
+    return () => {
+      cancelled = true;
+    };
   }, [routeCoords, routeMeta.steps]);
 
   useEffect(() => {
