@@ -39,16 +39,74 @@ module.exports.getAddressDetails = async (address, context = {}) => {
         address
       )}&key=${apiKey}`;
 
-      const response = await axios.get(url);
+      const response = await axios.get(url, { timeout: 7000 });
       if (response.data.status === "OK") {
         const result = response.data.results[0];
         const countryComp = result.address_components?.find((c) =>
           c.types?.includes("country")
         );
+        const locType = result.geometry?.location_type;
+        // For street-level POIs, Geocoding may return APPROXIMATE; try Places Text Search for exact building coords
+        if (locType !== "APPROXIMATE") {
+          return {
+            ltd: result.geometry.location.lat,
+            lng: result.geometry.location.lng,
+            countryCode: countryComp?.short_name?.toUpperCase() || "",
+          };
+        }
+        try {
+          const poiRes = await axios.post(
+            "https://places.googleapis.com/v1/places:searchText",
+            { textQuery: address, maxResultCount: 1 },
+            {
+              headers: {
+                "Content-Type": "application/json",
+                "X-Goog-Api-Key": apiKey,
+                "X-Goog-FieldMask": "places.location",
+              },
+              timeout: 6000,
+            }
+          );
+          const loc = poiRes.data?.places?.[0]?.location;
+          if (loc?.latitude != null && loc?.longitude != null) {
+            return {
+              ltd: loc.latitude,
+              lng: loc.longitude,
+              countryCode: countryComp?.short_name?.toUpperCase() || "",
+            };
+          }
+        } catch {
+          // Use geocode result below
+        }
         return {
           ltd: result.geometry.location.lat,
           lng: result.geometry.location.lng,
           countryCode: countryComp?.short_name?.toUpperCase() || "",
+        };
+      }
+    } catch {
+      // Fall back to Places Text Search / OpenStreetMap Nominatim below
+    }
+
+    try {
+      const poiRes = await axios.post(
+        "https://places.googleapis.com/v1/places:searchText",
+        { textQuery: address, maxResultCount: 1 },
+        {
+          headers: {
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": process.env.GOOGLE_MAPS_API,
+            "X-Goog-FieldMask": "places.location",
+          },
+          timeout: 6000,
+        }
+      );
+      const loc = poiRes.data?.places?.[0]?.location;
+      if (loc?.latitude != null && loc?.longitude != null) {
+        return {
+          ltd: loc.latitude,
+          lng: loc.longitude,
+          countryCode: String(context?.countryCode || "").toUpperCase(),
         };
       }
     } catch {
@@ -565,34 +623,78 @@ module.exports.getAutoCompleteSuggestions = async (input, context = {}) => {
 
   if (hasGoogleMapsKey()) {
     try {
-      const body = { input };
+      const apiKey = process.env.GOOGLE_MAPS_API;
+      const autoBody = { input };
+      const textBody = { textQuery: input, maxResultCount: 6 };
       if (expectedCountry) {
-        body.includedRegionCodes = [expectedCountry.toLowerCase()];
+        autoBody.includedRegionCodes = [expectedCountry.toLowerCase()];
+        textBody.regionCode = expectedCountry;
       }
       if (hasCoords) {
-        body.locationBias = {
+        const circleBias = {
           circle: {
             center: { latitude: lat, longitude: lng },
-            radius: 30000,
+            radius: 50000,
           },
         };
+        autoBody.locationBias = circleBias;
+        textBody.locationBias = circleBias;
       }
-      const response = await axios.post(
-        "https://places.googleapis.com/v1/places:autocomplete",
-        body,
-        {
+
+      const [autoRes, textRes] = await Promise.allSettled([
+        axios.post("https://places.googleapis.com/v1/places:autocomplete", autoBody, {
           headers: {
             "Content-Type": "application/json",
-            "X-Goog-Api-Key": process.env.GOOGLE_MAPS_API,
+            "X-Goog-Api-Key": apiKey,
           },
           timeout: 8000,
+        }),
+        axios.post("https://places.googleapis.com/v1/places:searchText", textBody, {
+          headers: {
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": apiKey,
+            "X-Goog-FieldMask": "places.displayName,places.formattedAddress",
+          },
+          timeout: 8000,
+        }),
+      ]);
+
+      const merged = [];
+      const seen = new Set();
+      const pushLabel = (label) => {
+        const clean = String(label || "").trim();
+        const key = clean.toLowerCase();
+        if (clean && !seen.has(key)) {
+          seen.add(key);
+          merged.push(clean);
         }
-      );
-      const suggestions = (response.data?.suggestions || [])
-        .map((s) => s.placePrediction?.text?.text)
-        .filter(Boolean);
-      if (suggestions.length > 0) {
-        return suggestions.slice(0, 5);
+      };
+
+      // Street-level Google Maps POIs / Places Text Search results
+      if (textRes.status === "fulfilled") {
+        for (const p of textRes.value.data?.places || []) {
+          const name = p?.displayName?.text || "";
+          const addr = p?.formattedAddress || "";
+          if (name && addr) {
+            const label = addr.toLowerCase().startsWith(name.toLowerCase())
+              ? addr
+              : `${name}, ${addr}`;
+            pushLabel(label);
+          } else {
+            pushLabel(name || addr);
+          }
+        }
+      }
+
+      // Autocomplete address predictions
+      if (autoRes.status === "fulfilled") {
+        for (const s of autoRes.value.data?.suggestions || []) {
+          pushLabel(s.placePrediction?.text?.text);
+        }
+      }
+
+      if (merged.length > 0) {
+        return merged.slice(0, 8);
       }
     } catch {
       // Fall through to Geoapify / Photon / Nominatim

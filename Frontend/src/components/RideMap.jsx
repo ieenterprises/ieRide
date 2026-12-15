@@ -174,11 +174,11 @@ function createHtmlOverlay(
       this.position = pos;
       this.draw();
     }
-    updateBearing(deg) {
+    updateBearing(deg, vType = "car") {
       if (!this.div || !Number.isFinite(deg)) return;
       const target = this.div.querySelector("[data-nav-rotate]");
       if (target) {
-        target.style.transform = `rotate(${deg}deg)`;
+        target.style.transform = get3dVehicleTransform(vType, deg);
       }
     }
   }
@@ -201,6 +201,35 @@ const vehicleImage = {
   auto: "/auto-pin.png",
   bike: "/bike-pin.png",
 };
+
+/**
+ * Computes a CSS transform for the 3D isometric vehicle PNGs so the front
+ * headlights/nose always face along the green route line without flipping upside down.
+ * - car-pin.png naturally faces SW (~225 deg)
+ * - bike/auto/bus-pin.png naturally face SE (~135 deg)
+ */
+function get3dVehicleTransform(vehicleType = "car", bearingDeg = null) {
+  if (!Number.isFinite(bearingDeg)) return "scaleX(1) rotate(0deg)";
+  const b = ((bearingDeg % 360) + 360) % 360;
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  const isCar = String(vehicleType || "car").toLowerCase() === "car";
+
+  if (isCar) {
+    if (b < 180) {
+      const tilt = clamp(135 - b, -34, 34);
+      return `scaleX(-1) rotate(${tilt.toFixed(1)}deg)`;
+    }
+    const tilt = clamp(b - 225, -34, 34);
+    return `scaleX(1) rotate(${tilt.toFixed(1)}deg)`;
+  }
+
+  if (b < 180) {
+    const tilt = clamp(b - 135, -34, 34);
+    return `scaleX(1) rotate(${tilt.toFixed(1)}deg)`;
+  }
+  const tilt = clamp(b - 225, -34, 34);
+  return `scaleX(-1) rotate(${tilt.toFixed(1)}deg)`;
+}
 
 function GoogleRideMap({
   center,
@@ -241,6 +270,12 @@ function GoogleRideMap({
   const carAnimRef = useRef(null);
   const userOverlayRef = useRef(null);
   const hasCenteredRef = useRef(false);
+  const userPannedIdleRef = useRef(false);
+  const lastFittedRouteKeyRef = useRef("");
+  const onRoutePickupDragEndRef = useRef(onRoutePickupDragEnd);
+  onRoutePickupDragEndRef.current = onRoutePickupDragEnd;
+  const onRouteDestinationDragEndRef = useRef(onRouteDestinationDragEnd);
+  onRouteDestinationDragEndRef.current = onRouteDestinationDragEnd;
   const navigationModeRef = useRef(navigationMode);
   navigationModeRef.current = navigationMode;
   const [ready, setReady] = useState(false);
@@ -278,6 +313,8 @@ function GoogleRideMap({
         mapRef.current.addListener("dragstart", () => {
           if (navigationModeRef.current) {
             setUserPannedInNav(true);
+          } else {
+            userPannedIdleRef.current = true;
           }
         });
         setReady(true);
@@ -299,11 +336,8 @@ function GoogleRideMap({
         hasCenteredRef.current = true;
         map.setCenter({ lat: center[0], lng: center[1] });
         map.setZoom(16);
-      } else {
+      } else if (!userPannedIdleRef.current) {
         map.panTo({ lat: center[0], lng: center[1] });
-        if (map.getZoom() < 15) {
-          map.setZoom(16);
-        }
       }
     }
   }, [ready, center, routeCoords.length, navigationMode]);
@@ -347,9 +381,6 @@ function GoogleRideMap({
       driverLocation[1] != null
     ) {
       map.panTo({ lat: driverLocation[0], lng: driverLocation[1] });
-      if ((map.getZoom() || 16) < 17) {
-        map.setZoom(18);
-      }
     }
   }, [ready, navigationMode, userPannedInNav, driverLocation]);
 
@@ -375,7 +406,10 @@ function GoogleRideMap({
       destOverlayRef.current = null;
     }
 
-    if (!Array.isArray(routeCoords) || routeCoords.length < 2) return;
+    if (!Array.isArray(routeCoords) || routeCoords.length < 2) {
+      lastFittedRouteKeyRef.current = "";
+      return;
+    }
 
     const fullPath = routeCoords.map(([lat, lng]) => ({ lat, lng }));
     if (navigationMode) {
@@ -416,7 +450,7 @@ function GoogleRideMap({
         `<div title="${draggableRoutePins ? "Drag to adjust pickup" : ""}" style="width:${draggableRoutePins ? 22 : 18}px;height:${draggableRoutePins ? 22 : 18}px;border-radius:50%;background:#16a34a;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.45);${draggableRoutePins ? "cursor:grab;" : ""}"></div>`,
         { x: 0.5, y: 0.5 },
         null,
-        draggableRoutePins && onRoutePickupDragEnd ? onRoutePickupDragEnd : null
+        draggableRoutePins ? (coords) => onRoutePickupDragEndRef.current?.(coords) : null
       );
     }
     destOverlayRef.current = createHtmlOverlay(
@@ -426,24 +460,23 @@ function GoogleRideMap({
       `<div title="${draggableRoutePins ? "Drag to adjust drop-off" : ""}" style="width:${draggableRoutePins ? 24 : 20}px;height:${draggableRoutePins ? 24 : 20}px;border-radius:50%;background:#dc2626;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.45);${draggableRoutePins ? "cursor:grab;" : ""}"></div>`,
       { x: 0.5, y: 0.5 },
       null,
-      !navigationMode && draggableRoutePins && onRouteDestinationDragEnd
-        ? onRouteDestinationDragEnd
+      !navigationMode && draggableRoutePins
+        ? (coords) => onRouteDestinationDragEndRef.current?.(coords)
         : null
     );
 
     if (!navigationMode) {
-      const bounds = new maps.LatLngBounds();
-      fullPath.forEach((pt) => bounds.extend(pt));
-      map.fitBounds(bounds, 56);
+      const startPt = routeCoords[0];
+      const endPt = routeCoords[routeCoords.length - 1];
+      const routeKey = `${Number(startPt[0]).toFixed(5)},${Number(startPt[1]).toFixed(5)}->${Number(endPt[0]).toFixed(5)},${Number(endPt[1]).toFixed(5)}`;
+      if (lastFittedRouteKeyRef.current !== routeKey) {
+        lastFittedRouteKeyRef.current = routeKey;
+        const bounds = new maps.LatLngBounds();
+        fullPath.forEach((pt) => bounds.extend(pt));
+        map.fitBounds(bounds, 56);
+      }
     }
-  }, [
-    ready,
-    routeCoords,
-    navigationMode,
-    draggableRoutePins,
-    onRoutePickupDragEnd,
-    onRouteDestinationDragEnd,
-  ]);
+  }, [ready, routeCoords, navigationMode, draggableRoutePins]);
 
   // Dynamically trim the active remaining route polyline ahead of the moving 3D vehicle without re-fitting bounds
   useEffect(() => {
@@ -501,7 +534,7 @@ function GoogleRideMap({
         carOverlayRef.current.updatePosition(toPos);
         if (hasBearing) {
           carBearingRef.current = targetBearing;
-          carOverlayRef.current.updateBearing(targetBearing);
+          carOverlayRef.current.updateBearing(targetBearing, vehicleType);
         }
       } else {
         const startTs = performance.now();
@@ -519,7 +552,7 @@ function GoogleRideMap({
           if (carOverlayRef.current) {
             carOverlayRef.current.updatePosition(cur);
             if (hasBearing) {
-              carOverlayRef.current.updateBearing(curBearing);
+              carOverlayRef.current.updateBearing(curBearing, vehicleType);
             }
           }
           if (t < 1) {
@@ -550,6 +583,11 @@ function GoogleRideMap({
       ? `<div style="position:absolute;bottom:2px;width:48px;height:48px;border-radius:50%;background:radial-gradient(circle, rgba(16,185,129,0.35) 0%, rgba(16,185,129,0) 72%);pointer-events:none;"></div>`
       : "";
 
+    const initialTransform = navigationMode
+      ? get3dVehicleTransform(vehicleType, hasBearing ? navigationBearingDeg : null)
+      : "scaleX(1) rotate(0deg)";
+    carBearingRef.current = hasBearing ? navigationBearingDeg : 0;
+
     carMetaRef.current = metaKey;
     carPosRef.current = [driverLocation[0], driverLocation[1]];
     carOverlayRef.current = createHtmlOverlay(
@@ -559,7 +597,7 @@ function GoogleRideMap({
       `<div style="position:relative;display:flex;flex-direction:column;align-items:center;">
         ${bubbleHtml}
         ${navHalo}
-        <img src="${imgSrc}" style="position:relative;width:${carSize}px;height:${carSize}px;object-fit:contain;filter:drop-shadow(0 6px 8px rgba(0,0,0,0.5));pointer-events:none;" />
+        <img data-nav-rotate src="${imgSrc}" style="position:relative;width:${carSize}px;height:${carSize}px;object-fit:contain;transform:${initialTransform};transform-origin:center center;transition:transform 0.25s ease-out;filter:drop-shadow(0 6px 8px rgba(0,0,0,0.5));pointer-events:none;" />
       </div>`,
       { x: 0.5, y: etaLabel ? 0.72 : 0.5 },
       null,
@@ -749,7 +787,10 @@ function LeafletRideMap({
       routeLayerRef.current = null;
     }
 
-    if (!Array.isArray(routeCoords) || routeCoords.length < 2) return;
+    if (!Array.isArray(routeCoords) || routeCoords.length < 2) {
+      lastFittedRouteKeyRef.current = "";
+      return;
+    }
 
     const pickupIcon = createLeafletPin(
       `<div style="width:18px;height:18px;border-radius:50%;background:#16a34a;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4)"></div>`,
