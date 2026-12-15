@@ -37,7 +37,7 @@ module.exports.getDistanceTime = async (req, res) => {
 };
 
 module.exports.getRoute = async (req, res) => {
-  const { pickup, destination, pickupLat, pickupLng } = req.query;
+  const { pickup, destination, pickupLat, pickupLng, destLat, destLng } = req.query;
   if (!pickup || !destination) {
     return res.status(400).json({ message: "Pickup and destination are required" });
   }
@@ -45,6 +45,8 @@ module.exports.getRoute = async (req, res) => {
     const route = await mapService.getRouteGeometry(pickup, destination, {
       pickupLat,
       pickupLng,
+      destLat,
+      destLng,
     });
     res.status(200).json(route);
   } catch (err) {

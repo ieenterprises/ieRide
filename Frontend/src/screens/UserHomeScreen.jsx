@@ -62,6 +62,7 @@ function UserHomeScreen() {
     city: "",
   });
   const [routeCoords, setRouteCoords] = useState([]);
+  const [destCoords, setDestCoords] = useState(null);
   const routeCoordsRef = useRef([]);
   routeCoordsRef.current = routeCoords;
   const [routeMeta, setRouteMeta] = useState({
@@ -1151,6 +1152,77 @@ function UserHomeScreen() {
     };
   }, [confirmedRideData?._id, confirmedRideData?.bookingFor, bookingFor, manualPickupPin]);
 
+  const adjustRouteEndpoint = async (type, coords) => {
+    if (!Array.isArray(coords) || coords.length < 2) return;
+    const [lat, lng] = coords;
+    let resolvedAddress = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    try {
+      const geoRes = await axios.get(
+        `${import.meta.env.VITE_SERVER_URL}/map/reverse-geocode?lat=${lat}&lng=${lng}`
+      );
+      if (geoRes.data?.address) resolvedAddress = geoRes.data.address;
+      if (type === "pickup" && geoRes.data?.currency) setCurrency(geoRes.data.currency);
+    } catch {
+      // Keep coordinate string fallback
+    }
+
+    const nextPickup = type === "pickup" ? resolvedAddress : pickupLocation;
+    const nextDest = type === "destination" ? resolvedAddress : destinationLocation;
+    const nextPickupCoords = type === "pickup" ? [lat, lng] : pickupCoords;
+    const nextDestCoords = type === "destination" ? [lat, lng] : destCoords;
+
+    if (type === "pickup") {
+      manualPickupPinRef.current = true;
+      clearInitialGpsWatch();
+      setManualPickupPin(true);
+      setPickupCoords([lat, lng]);
+      setMapCenter([lat, lng]);
+      setPickupLocation(resolvedAddress);
+    } else {
+      setDestCoords([lat, lng]);
+      setDestinationLocation(resolvedAddress);
+    }
+
+    try {
+      setLoading(true);
+      const pickupQuery = nextPickupCoords
+        ? `&pickupLat=${nextPickupCoords[0]}&pickupLng=${nextPickupCoords[1]}`
+        : "";
+      const destQuery = nextDestCoords
+        ? `&destLat=${nextDestCoords[0]}&destLng=${nextDestCoords[1]}`
+        : "";
+      const [fareRes, routeRes] = await Promise.all([
+        axios.get(
+          `${import.meta.env.VITE_SERVER_URL}/ride/get-fare?pickup=${encodeURIComponent(
+            nextPickup
+          )}&destination=${encodeURIComponent(nextDest)}`,
+          { headers: { token } }
+        ),
+        axios
+          .get(
+            `${import.meta.env.VITE_SERVER_URL}/map/get-route?pickup=${encodeURIComponent(
+              nextPickup
+            )}&destination=${encodeURIComponent(nextDest)}${pickupQuery}${destQuery}`
+          )
+          .catch(() => null),
+      ]);
+      if (fareRes?.data?.fare) setFare(fareRes.data.fare);
+      if (fareRes?.data?.currency) setCurrency(fareRes.data.currency);
+      if (routeRes?.data?.coordinates) {
+        setRouteCoords(routeRes.data.coordinates);
+        setRouteMeta({
+          steps: Array.isArray(routeRes.data.steps) ? routeRes.data.steps : [],
+          distanceMeters: Number(routeRes.data.distanceMeters || 0),
+          durationSeconds: Number(routeRes.data.durationSeconds || 0),
+        });
+      }
+    } catch {
+      showAlert("Route Update Failed", "Could not recalculate route for that spot. Try another point on a road.", "failure");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const applyPinToPickup = async (coords) => {
     if (!Array.isArray(coords) || coords.length < 2) return;
     const [lat, lng] = coords;
@@ -1349,11 +1421,14 @@ function UserHomeScreen() {
           showDriverPin={Boolean(confirmedRideData)}
           nearbyDrivers={nearbyDrivers}
           userLocation={mapCenter}
-          showUserPin={!rideStarted && Boolean(mapCenter)}
+          showUserPin={!rideStarted && !(showSelectVehiclePanel && routeCoords.length >= 2) && Boolean(mapCenter)}
           draggableUserPin={showFindTripPanel && !confirmedRideData?._id}
           onUserLocationDragEnd={applyPinToPickup}
           userPinLabel="You"
           onUserPinClick={applyPinToPickup}
+          draggableRoutePins={showSelectVehiclePanel && !confirmedRideData?._id}
+          onRoutePickupDragEnd={(coords) => adjustRouteEndpoint("pickup", coords)}
+          onRouteDestinationDragEnd={(coords) => adjustRouteEndpoint("destination", coords)}
           navigationMode={rideStarted}
           navigationRemainingCoords={navState?.remainingCoords || null}
           navigationBearingDeg={navState?.bearingDeg ?? null}

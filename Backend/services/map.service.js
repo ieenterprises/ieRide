@@ -330,6 +330,12 @@ module.exports.getRouteGeometry = async (origin, destination, options = {}) => {
     Number.isFinite(Number(options.pickupLat)) &&
     Number.isFinite(Number(options.pickupLng));
 
+  const hasDestCoords =
+    options?.destLat != null &&
+    options?.destLng != null &&
+    Number.isFinite(Number(options.destLat)) &&
+    Number.isFinite(Number(options.destLng));
+
   const [from, to] = await Promise.all([
     hasOriginCoords
       ? Promise.resolve({
@@ -337,7 +343,12 @@ module.exports.getRouteGeometry = async (origin, destination, options = {}) => {
           lng: Number(options.pickupLng),
         })
       : module.exports.getAddressDetails(origin),
-    module.exports.getAddressDetails(destination),
+    hasDestCoords
+      ? Promise.resolve({
+          ltd: Number(options.destLat),
+          lng: Number(options.destLng),
+        })
+      : module.exports.getAddressDetails(destination),
   ]);
 
   if (hasGoogleMapsKey()) {

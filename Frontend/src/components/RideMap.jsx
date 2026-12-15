@@ -221,6 +221,9 @@ function GoogleRideMap({
   navigationMode = false,
   navigationRemainingCoords = null,
   navigationBearingDeg = null,
+  draggableRoutePins = false,
+  onRoutePickupDragEnd = null,
+  onRouteDestinationDragEnd = null,
   onFallback,
 }) {
   const containerRef = useRef(null);
@@ -410,14 +413,22 @@ function GoogleRideMap({
         maps,
         map,
         routeCoords[0],
-        `<div style="width:18px;height:18px;border-radius:50%;background:#16a34a;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4)"></div>`
+        `<div title="${draggableRoutePins ? "Drag to adjust pickup" : ""}" style="width:${draggableRoutePins ? 22 : 18}px;height:${draggableRoutePins ? 22 : 18}px;border-radius:50%;background:#16a34a;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.45);${draggableRoutePins ? "cursor:grab;" : ""}"></div>`,
+        { x: 0.5, y: 0.5 },
+        null,
+        draggableRoutePins && onRoutePickupDragEnd ? onRoutePickupDragEnd : null
       );
     }
     destOverlayRef.current = createHtmlOverlay(
       maps,
       map,
       routeCoords[routeCoords.length - 1],
-      `<div style="width:20px;height:20px;border-radius:50%;background:#dc2626;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.45)"></div>`
+      `<div title="${draggableRoutePins ? "Drag to adjust drop-off" : ""}" style="width:${draggableRoutePins ? 24 : 20}px;height:${draggableRoutePins ? 24 : 20}px;border-radius:50%;background:#dc2626;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.45);${draggableRoutePins ? "cursor:grab;" : ""}"></div>`,
+      { x: 0.5, y: 0.5 },
+      null,
+      !navigationMode && draggableRoutePins && onRouteDestinationDragEnd
+        ? onRouteDestinationDragEnd
+        : null
     );
 
     if (!navigationMode) {
@@ -425,7 +436,14 @@ function GoogleRideMap({
       fullPath.forEach((pt) => bounds.extend(pt));
       map.fitBounds(bounds, 56);
     }
-  }, [ready, routeCoords, navigationMode]);
+  }, [
+    ready,
+    routeCoords,
+    navigationMode,
+    draggableRoutePins,
+    onRoutePickupDragEnd,
+    onRouteDestinationDragEnd,
+  ]);
 
   // Dynamically trim the active remaining route polyline ahead of the moving 3D vehicle without re-fitting bounds
   useEffect(() => {
