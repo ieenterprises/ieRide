@@ -175,6 +175,7 @@ module.exports.getDistanceTime = async (origin, destination) => {
           origin: { location: { latLng: { latitude: from.ltd, longitude: from.lng } } },
           destination: { location: { latLng: { latitude: to.ltd, longitude: to.lng } } },
           travelMode: "DRIVE",
+          polylineQuality: "HIGH_QUALITY",
         },
         {
           headers: {
@@ -360,6 +361,7 @@ module.exports.getRouteGeometry = async (origin, destination, options = {}) => {
           origin: { location: { latLng: { latitude: from.ltd, longitude: from.lng } } },
           destination: { location: { latLng: { latitude: to.ltd, longitude: to.lng } } },
           travelMode: "DRIVE",
+          polylineQuality: "HIGH_QUALITY",
         },
         {
           headers: {
